@@ -1,5 +1,3 @@
-"""Start the API on this computer. Configuration is read from .env."""
-
 import sys
 
 import uvicorn

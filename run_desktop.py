@@ -1,5 +1,3 @@
-"""Start the desktop against TASKBUDDY_API_URL in .env."""
-
 import sys
 
 from backend.config import Settings
