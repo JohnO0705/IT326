@@ -1,38 +1,39 @@
-"""HTTP client. The desktop never connects directly to the database."""
-
 import json
+from typing import cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import ProxyHandler, Request, build_opener
 
 
 class ApiError(Exception):
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(self, message: str, status_code: int | None = None) -> None:
         super().__init__(message)
-        self.status_code = status_code
+        self.status_code: int | None = status_code
 
 
 class ApiClient:
-    def __init__(self, base_url: str):
-        self.base_url = base_url.rstrip("/")
-        if urlparse(self.base_url).scheme not in {"http", "https"}:
-            raise ValueError("The API address must begin with http:// or https://.")
-        local = urlparse(self.base_url).hostname in {"127.0.0.1", "localhost", "::1"}
+    def __init__(self, base_url: str) -> None:
+        self.base_url: str = base_url.rstrip("/")
+        address = urlparse(self.base_url)
+        if address.scheme not in {"http", "https"} or not address.hostname:
+            raise ValueError("Enter an API address beginning with http:// or https://.")
+        local = address.hostname in {"127.0.0.1", "localhost", "::1"}
         self.opener = build_opener(ProxyHandler({})) if local else build_opener()
-        self.token = None
+        self.token: str | None = None
 
-    def request(self, method: str, path: str, data: dict | None = None, params: dict | None = None):
+    def request(self, method: str, path: str, data: dict | None = None,
+                params: dict | None = None) -> object:
         url = self.base_url + path
         if params:
             url += "?" + urlencode(params)
-        headers = {"Accept": "application/json", "User-Agent": "TaskBuddy-Desktop/0.1"}
-        if self.token:
-            headers["Authorization"] = "Bearer " + self.token
+        headers = {"Accept": "application/json", "User-Agent": "TaskBuddy-Desktop/1.0"}
         payload = None
         if data is not None:
             headers["Content-Type"] = "application/json"
             payload = json.dumps(data).encode("utf-8")
         request = Request(url, data=payload, headers=headers, method=method)
+        if self.token:
+            request.add_unredirected_header("Authorization", "Bearer " + self.token)
         try:
             with self.opener.open(request, timeout=12) as response:
                 body = response.read()
@@ -56,40 +57,83 @@ class ApiClient:
                 "Could not reach the TaskBuddy server. Make sure the backend is running "
                 "and the API address is correct."
             ) from None
+        except ValueError:
+            raise ApiError("The server returned an unreadable response. Check the API address.") from None
 
-    def health(self):
-        return self.request("GET", "/health")
+    def health(self) -> dict:
+        return cast(dict, self.request("GET", "/health"))
 
-    def login(self, username: str, password: str):
-        result = self.request("POST", "/auth/login", {"username": username, "password": password})
+    def login(self, username: str, password: str) -> dict:
+        result = cast(dict, self.request("POST", "/auth/login", {"username": username, "password": password}))
         self.token = result["access_token"]
         return result
 
-    def register(self, username: str, email: str, password: str):
-        result = self.request("POST", "/auth/register", {"username": username, "email": email, "password": password})
+    def register(self, details: dict) -> dict:
+        result = cast(dict, self.request("POST", "/auth/register", details))
         self.token = result["access_token"]
         return result
 
-    def logout(self):
+    def logout(self) -> None:
         try:
-            return self.request("POST", "/auth/logout")
+            self.request("POST", "/auth/logout")
         finally:
             self.token = None
 
-    def tasks(self, **params):
-        return self.request("GET", "/tasks", params=params)
+    def tasks(self, params: dict) -> list[dict]:
+        return cast(list[dict], self.request("GET", "/tasks", params=params))
 
-    def create_task(self, title: str, description: str):
-        return self.request("POST", "/tasks", {"title": title, "description": description})
+    def create_task(self, title: str, description: str) -> dict:
+        return cast(dict, self.request("POST", "/tasks", {"title": title, "description": description}))
 
-    def update_task(self, task_id: int, **changes):
-        return self.request("PATCH", f"/tasks/{task_id}", changes)
+    def update_task(self, task_id: int, changes: dict) -> dict:
+        return cast(dict, self.request("PATCH", f"/tasks/{task_id}", changes))
 
-    def delete_task(self, task_id: int):
-        return self.request("DELETE", f"/tasks/{task_id}")
+    def delete_task(self, task_id: int) -> None:
+        self.request("DELETE", f"/tasks/{task_id}")
 
-    def restore_task(self, task_id: int):
-        return self.request("POST", f"/tasks/{task_id}/restore")
+    def restore_task(self, task_id: int) -> dict:
+        return cast(dict, self.request("POST", f"/tasks/{task_id}/restore"))
 
-    def empty_deleted(self):
-        return self.request("DELETE", "/tasks/deleted")
+    def empty_deleted(self) -> dict[str, int]:
+        return cast(dict[str, int], self.request("DELETE", "/tasks/deleted"))
+
+    def me(self) -> dict:
+        return cast(dict, self.request("GET", "/users/me"))
+
+    def edit_account(self, details: dict) -> dict:
+        return cast(dict, self.request("PATCH", "/users/me", details))
+
+    def delete_account(self, password: str) -> None:
+        self.request("DELETE", "/users/me", {"password": password})
+        self.token = None
+
+    def recovery_question(self, username: str) -> dict:
+        return cast(dict, self.request("GET", "/auth/recovery-question", params={"username": username}))
+
+    def reset_password(self, details: dict) -> None:
+        self.request("POST", "/auth/reset-password", details)
+
+    def subtasks(self, task_id: int) -> list[dict]:
+        return cast(list[dict], self.request("GET", f"/tasks/{task_id}/subtasks"))
+
+    def create_subtask(self, task_id: int, data: dict) -> bool:
+        return cast(bool, self.request("POST", f"/tasks/{task_id}/subtasks", data))
+
+    def update_subtask(self, subtask_id: int, data: dict) -> bool:
+        return cast(bool, self.request("PATCH", f"/subtasks/{subtask_id}", data))
+
+    def delete_subtask(self, subtask_id: int) -> None:
+        self.request("DELETE", f"/subtasks/{subtask_id}")
+
+    def set_reminder(self, target_type: str, item_id: int, data: dict) -> bool:
+        path = "tasks" if target_type == "task" else "subtasks"
+        return cast(bool, self.request("POST", f"/{path}/{item_id}/reminder", data))
+
+    def update_reminder(self, reminder_id: int, data: dict) -> bool:
+        return cast(bool, self.request("PATCH", f"/reminders/{reminder_id}", data))
+
+    def delete_reminder(self, reminder_id: int) -> None:
+        self.request("DELETE", f"/reminders/{reminder_id}")
+
+    def export_tasks(self) -> dict:
+        return cast(dict, self.request("GET", "/tasks/export"))

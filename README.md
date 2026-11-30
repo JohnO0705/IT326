@@ -32,9 +32,9 @@ The demo starts its own local backend and stops it when the window closes.
 
 ### Updating an older copy
 
-Close TaskBuddy and its backend before replacing the source files. Keep your
-existing `data` folder and local `.env`. Run **StartDemo.bat** again to install
-the updated requirements.
+Close TaskBuddy and its backend. If you're updating from a ZIP, extract it into
+a new folder and copy your existing `data` folder and local `.env` there. Run
+**StartDemo.bat** from the new folder. Update the desktop and backend together.
 
 The demo automatically adds the new database fields. Before upgrading an older
 database, it saves a backup beside it named
@@ -68,8 +68,9 @@ removed when that user's task data is accessed. Clearing **Recently Deleted**
 permanently removes every deleted task for that account, including ones hidden
 by the current search or filter.
 
-JSON export includes both **My tasks** and **Hidden tasks**, regardless of the
-current search or filter. It leaves out deleted tasks and account credentials.
+Create at least one task before exporting. The JSON file includes both
+**My tasks** and **Hidden tasks**, regardless of the current search or filter.
+It leaves out deleted tasks and account credentials.
 
 ## Connect to the school database
 
@@ -139,10 +140,10 @@ using SSL on port 465, set `TASKBUDDY_SMTP_SSL=true` and
 
 Restart the backend after changing settings. The same settings work with the
 local demo. The backend must stay running for emails to be sent; closing the
-combined demo also stops its email worker. Overdue unsent reminders are checked
+combined demo also stops its reminder scheduler. Overdue unsent reminders are checked
 again after startup.
 
-The worker checks every 30 seconds by default. It sends reminders for unfinished
+The scheduler checks every 30 seconds by default. It sends reminders for unfinished
 tasks and subtasks, including hidden tasks. Completed or deleted parent tasks
 are skipped. Successfully sent reminders are marked with a timestamp so later
 checks do not send them again. Failed deliveries stay pending for another try.
@@ -153,15 +154,17 @@ needs its credentials and a check with that provider.
 
 ## Walk through the code
 
+The code follows the [TaskBuddy class diagram](https://lucid.app/lucidchart/ba7c4698-105e-47ec-b8b4-8b39e4dfab57/edit).
+
 The desktop sends HTTP requests to FastAPI. Controllers read the request models
 and call services. Services apply account and task rules, use domain objects to
 change data, and ask the repository to save it. The repository uses SQLAlchemy
 to read and write the selected database.
 
-Domain classes contain their attributes and local changes. They do not open
-connections or call controllers, services, or repositories. SQLAlchemy mappings
-are defined separately in `backend/orm_mapping.py`, keeping database code out
-of the domain classes.
+Domain classes keep their own data and make local changes. `Task` and `Subtask`
+share their fields and reminder methods through `ITask`. Each owns at most one
+reminder. `Database` maps the domain objects to SQLAlchemy tables, so the domain
+classes can work without opening a database connection.
 
 | File or folder | Responsibility |
 | --- | --- |
@@ -173,18 +176,15 @@ of the domain classes.
 | `User.py` | Account data and local account changes. |
 | `Reminder.py` | Schedule, recipient, target, and sent state. |
 | `LoginSession.py` | Hashed session token, account ID, and expiration. |
-| `TaskFilter.py` | Search, completion filtering, and sorting. |
 | `desktop/app.py` | Tkinter screens, dialogs, and button actions. |
 | `desktop/api_client.py` | HTTP requests and the bearer token held in memory. |
 | `backend/main.py` | Routes, authentication, error responses, and startup. |
 | `backend/controllers.py` | AccountController and TaskController. |
-| `backend/schemas.py`, `backend/public_data.py` | Input validation and public output fields. |
-| `backend/services.py` | AccountService, TaskService, and ReminderService. |
+| `backend/schemas.py`, `backend/public_data.py` | Pydantic request validation, response types, and public fields. |
+| `backend/services.py` | Accounts and password hashing, task operations and filters, and reminder scheduling. |
 | `backend/repository.py` | SQLAlchemy queries and persistence operations. |
-| `backend/orm_mapping.py` | Table definitions and mappings for the domain classes. |
-| `backend/database.py`, `backend/migrations.py` | Connections, transactions, and schema upgrades. |
-| `backend/security.py` | Argon2 hashes and random session tokens. |
-| `backend/email_sender.py`, `backend/reminder_worker.py` | SMTP delivery and scheduled checks. |
+| `backend/database.py`, `backend/migrations.py` | Database connections, mappings, and schema upgrades. |
+| `backend/email_sender.py` | SMTP delivery. |
 | `setup_database.py`, `sql/` | Database setup and reference SQL. |
 
 For example, **Add task** opens `TaskDialog`, which calls `ApiClient.create_task`.
@@ -192,6 +192,9 @@ The API passes the request to `TaskController`, then `TaskService`. The service
 creates a `Task` and calls the repository. SQLAlchemy maps its attributes to the
 task table, and the request's transaction commits before the API returns success.
 The desktop then refreshes the list.
+
+Adding or editing a subtask and setting or editing a reminder return a Boolean.
+The desktop uses the refreshed task list to show the saved details.
 
 The desktop never chooses a task's owner. The backend identifies the signed-in
 user from their session and restricts lookups to that account. Passwords and
@@ -237,11 +240,10 @@ deployment step.
 
 ## Verification
 
-Functional checks covered the API, the actual Tkinter desktop, account
-separation, subtasks, recovery, export, deletion/restoration, saved data after
-restart, and migration from the original demo schema. Scheduled email delivery
-was checked against a local SMTP inbox, including repeat-delivery prevention
-and rescheduling.
+We checked all 25 use cases using the API and the Tkinter desktop with SQLite.
+We also checked that an older demo database could be upgraded without losing
+saved data. In a local SMTP inbox, we verified that reminders arrived when due,
+were not sent twice, and could be rescheduled.
 
 ## Remaining Work
 

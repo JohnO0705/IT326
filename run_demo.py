@@ -1,5 +1,3 @@
-"""Start a local API and desktop together using an explicit SQLite demo."""
-
 from dataclasses import replace
 import socket
 import sys
