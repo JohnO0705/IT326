@@ -1,12 +1,9 @@
-"""Add the new fields to a first-version database without dropping tables."""
-
-from sqlalchemy import Column, inspect, text
+from sqlalchemy import Column, MetaData, inspect, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.schema import CreateColumn
 
-from backend.orm_mapping import metadata
 
-
-def missing_columns(engine) -> dict:
+def missing_columns(engine: Engine, metadata: MetaData) -> dict[str, list[Column]]:
     inspector = inspect(engine)
     result = {}
     for table in metadata.sorted_tables:
@@ -18,14 +15,13 @@ def missing_columns(engine) -> dict:
     return result
 
 
-def upgrade_columns(engine) -> list[str]:
-    missing = missing_columns(engine)
+def upgrade_columns(engine: Engine, metadata: MetaData) -> list[str]:
+    missing = missing_columns(engine, metadata)
     if not missing:
         return []
     with engine.begin() as connection:
         for table, columns in missing.items():
             for column in columns:
-                # Legacy rows are filled below before the application reads them.
                 addition = Column(column.name, column.type, nullable=True)
                 ddl = str(CreateColumn(addition).compile(dialect=engine.dialect))
                 connection.exec_driver_sql(f"ALTER TABLE {table} ADD {ddl}")

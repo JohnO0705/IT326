@@ -1,5 +1,3 @@
-"""Read local configuration without placing credentials in source code."""
-
 from dataclasses import dataclass
 import os
 from pathlib import Path

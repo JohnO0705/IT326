@@ -1,5 +1,3 @@
-"""Create TaskBuddy's missing Oracle tables without deleting existing data."""
-
 import sys
 
 from backend.config import Settings
