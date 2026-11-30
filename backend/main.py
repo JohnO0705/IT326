@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import deque
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 import logging
 from threading import Lock
@@ -30,7 +31,7 @@ from backend.schemas import (
 from backend.services import AccountService, ReminderService, TaskService
 
 LOGGER = logging.getLogger("taskbuddy")
-VERSION = "0.2.0"
+VERSION = "1.0.0"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -39,18 +40,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     sender = EmailSender(settings)
 
     @asynccontextmanager
-    async def lifespan(app):
-        stop = asyncio.Event()
-        worker = None
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             database.open()
-            if settings.email_configured:
-                worker = asyncio.create_task(run_reminder_worker(database, sender, settings, stop))
-            yield
+            if not settings.email_configured:
+                yield
+                return
+            with database.session() as session:
+                scheduler = ReminderService(TaskBuddyRepository(session), sender)
+                scheduler.start_scheduler(settings.reminder_poll_seconds)
+                try:
+                    yield
+                finally:
+                    await asyncio.to_thread(scheduler.stop_scheduler)
         finally:
-            stop.set()
-            if worker is not None:
-                await worker
             database.close()
 
     app = FastAPI(title="TaskBuddy API", version=VERSION, lifespan=lifespan,
@@ -59,16 +62,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     bearer = HTTPBearer(auto_error=False)
 
-    def get_repository():
-        with database.session() as session:
+    def get_repository() -> Iterator[TaskBuddyRepository]:
+        with database.session() as session, session.begin():
             yield TaskBuddyRepository(session)
 
     RepositoryDep = Annotated[TaskBuddyRepository, Depends(get_repository, scope="function")]
 
-    def account_controller(repository: RepositoryDep):
+    def account_controller(repository: RepositoryDep) -> AccountController:
         return AccountController(AccountService(repository, settings))
 
-    def task_controller(repository: RepositoryDep):
+    def task_controller(repository: RepositoryDep) -> TaskController:
         return TaskController(TaskService(repository), ReminderService(repository, sender))
 
     AccountDep = Annotated[AccountController, Depends(account_controller)]
@@ -86,10 +89,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     UserDep = Annotated[User, Depends(current_user)]
 
-    attempts = {}
+    attempts: dict[tuple[str, ...], deque[float]] = {}
     attempt_lock = Lock()
 
-    def limit_auth(request: Request, action: str, username: str):
+    def limit_auth(request: Request, action: str, username: str) -> None:
         now = monotonic()
         peer = request.client.host if request.client else "local"
         with attempt_lock:
@@ -195,8 +198,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Content-Disposition": 'attachment; filename="taskbuddy-tasks.json"'},
         )
 
-    @app.delete("/tasks/deleted", tags=["Tasks"])
-    def empty_deleted(user: UserDep, controller: TaskDep):
+    @app.delete("/tasks/deleted", response_model=dict[str, int], tags=["Tasks"])
+    def empty_deleted(user: UserDep, controller: TaskDep) -> dict[str, int]:
         return controller.empty_deleted(user)
 
     @app.get("/tasks/{task_id}", response_model=TaskResponse, tags=["Tasks"])
@@ -220,16 +223,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def list_subtasks(task_id: int, user: UserDep, controller: TaskDep):
         return controller.list_subtasks(user, task_id)
 
-    @app.post("/tasks/{task_id}/subtasks", response_model=SubtaskResponse, status_code=201, tags=["Subtasks"])
-    def add_subtask(task_id: int, details: CreateSubtaskRequest, user: UserDep, controller: TaskDep):
+    @app.post("/tasks/{task_id}/subtasks", response_model=bool, status_code=201, tags=["Subtasks"])
+    def add_subtask(task_id: int, details: CreateSubtaskRequest, user: UserDep, controller: TaskDep) -> bool:
         return controller.add_subtask(user, task_id, details)
 
     @app.get("/subtasks/{subtask_id}", response_model=SubtaskResponse, tags=["Subtasks"])
     def get_subtask(subtask_id: int, user: UserDep, controller: TaskDep):
         return controller.get_subtask(user, subtask_id)
 
-    @app.patch("/subtasks/{subtask_id}", response_model=SubtaskResponse, tags=["Subtasks"])
-    def edit_subtask(subtask_id: int, details: UpdateSubtaskRequest, user: UserDep, controller: TaskDep):
+    @app.patch("/subtasks/{subtask_id}", response_model=bool, tags=["Subtasks"])
+    def edit_subtask(subtask_id: int, details: UpdateSubtaskRequest, user: UserDep, controller: TaskDep) -> bool:
         return controller.edit_subtask(user, subtask_id, details)
 
     @app.delete("/subtasks/{subtask_id}", status_code=204, tags=["Subtasks"])
@@ -237,16 +240,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         controller.delete_subtask(user, subtask_id)
         return Response(status_code=204)
 
-    @app.post("/tasks/{task_id}/reminder", response_model=ReminderResponse, status_code=201, tags=["Reminders"])
-    def set_task_reminder(task_id: int, details: ReminderRequest, user: UserDep, controller: TaskDep):
+    @app.post("/tasks/{task_id}/reminder", response_model=bool, status_code=201, tags=["Reminders"])
+    def set_task_reminder(task_id: int, details: ReminderRequest, user: UserDep, controller: TaskDep) -> bool:
         return controller.set_reminder(user, task_id, "task", details)
 
-    @app.post("/subtasks/{subtask_id}/reminder", response_model=ReminderResponse, status_code=201, tags=["Reminders"])
-    def set_subtask_reminder(subtask_id: int, details: ReminderRequest, user: UserDep, controller: TaskDep):
+    @app.post("/subtasks/{subtask_id}/reminder", response_model=bool, status_code=201, tags=["Reminders"])
+    def set_subtask_reminder(subtask_id: int, details: ReminderRequest, user: UserDep, controller: TaskDep) -> bool:
         return controller.set_reminder(user, subtask_id, "subtask", details)
 
-    @app.patch("/reminders/{reminder_id}", response_model=ReminderResponse, tags=["Reminders"])
-    def edit_reminder(reminder_id: int, details: ReminderRequest, user: UserDep, controller: TaskDep):
+    @app.patch("/reminders/{reminder_id}", response_model=bool, tags=["Reminders"])
+    def edit_reminder(reminder_id: int, details: ReminderRequest, user: UserDep, controller: TaskDep) -> bool:
         return controller.edit_reminder(user, reminder_id, details)
 
     @app.delete("/reminders/{reminder_id}", status_code=204, tags=["Reminders"])

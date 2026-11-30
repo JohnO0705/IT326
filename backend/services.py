@@ -1,25 +1,31 @@
 """Use cases work with domain objects and repositories, independent of HTTP."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+import hashlib
 import json
 import logging
+import secrets
 import smtplib
+from threading import Event, Thread
 
-from ITask import utc_now
+from pwdlib import PasswordHash
+from pwdlib.exceptions import UnknownHashError
+
+from ITask import ITask, utc_now
 from LoginSession import LoginSession
 from Reminder import Reminder
 from Subtask import Subtask
 from Task import Task
-from TaskFilter import TaskFilter
 from User import User
 from backend.config import Settings
 from backend.email_sender import EmailSender
 from backend.errors import ServiceError
 from backend.public_data import task_data
 from backend.repository import TaskBuddyRepository
-from backend.security import DUMMY_HASH, hash_password, new_token, token_hash, verify_password
 
 LOGGER = logging.getLogger("taskbuddy")
+PASSWORD_HASH = PasswordHash.recommended()
+DUMMY_HASH = PASSWORD_HASH.hash("unused-account-lookup-timing-value")
 
 
 def normalize_answer(answer: str) -> str:
@@ -27,59 +33,79 @@ def normalize_answer(answer: str) -> str:
 
 
 class AccountService:
-    def __init__(self, repository: TaskBuddyRepository, settings: Settings):
+    def __init__(self, repository: TaskBuddyRepository, settings: Settings) -> None:
         self.repository = repository
         self.settings = settings
 
+    @staticmethod
+    def _hash_password(password: str) -> str:
+        return PASSWORD_HASH.hash(password)
+
+    @staticmethod
+    def _verify_password(password: str, password_hash: str) -> bool:
+        try:
+            return PASSWORD_HASH.verify(password, password_hash)
+        except (ValueError, UnknownHashError):
+            return False
+
+    @staticmethod
+    def _new_token() -> str:
+        return secrets.token_urlsafe(32)
+
+    @staticmethod
+    def _token_hash(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
     def register(self, details: dict) -> dict:
         user = User(
-            details["username"], details["email"], hash_password(details["password"]),
-            details["security_question"], hash_password(normalize_answer(details["security_answer"])),
+            details["username"], details["email"], self._hash_password(details["password"]),
+            details["security_question"], self._hash_password(normalize_answer(details["security_answer"])),
         )
         self.repository.add(user)
         return self._create_session(user)
 
     def login(self, username: str, password: str) -> dict:
         user = self.repository.user_by_username(username)
-        valid = verify_password(password, user.passwordHash if user else DUMMY_HASH)
+        valid = self._verify_password(password, user.passwordHash if user else DUMMY_HASH)
         if not user or not valid:
             raise ServiceError("unauthorized", "The username or password is incorrect.")
         return self._create_session(user)
 
     def _create_session(self, user: User) -> dict:
-        token = new_token()
+        token = self._new_token()
         expiry = utc_now() + timedelta(hours=self.settings.session_hours)
         self.repository.delete_expired_sessions()
-        self.repository.add(LoginSession(token_hash(token), user.id, expiry))
+        self.repository.add(LoginSession(self._token_hash(token), user.id, expiry))
         return {"access_token": token, "token_type": "bearer", "expires_at": expiry, "user": user}
 
     def current_user(self, token: str) -> User:
-        user = self.repository.user_for_session(token_hash(token))
+        user = self.repository.user_for_session(self._token_hash(token))
         if user is None:
             raise ServiceError("unauthorized", "Your session has ended. Please log in again.")
         return user
 
     def logout(self, token: str) -> None:
-        self.repository.delete_session(token_hash(token))
+        self.repository.delete_session(self._token_hash(token))
 
-    def edit_account(self, user: User, changes: dict, current_token: str) -> User:
-        if not verify_password(changes["current_password"], user.passwordHash):
+    def edit_account(self, user: User, changes: dict, token: str) -> User:
+        if not self._verify_password(changes["current_password"], user.passwordHash):
             raise ServiceError("invalid", "The current password is incorrect.")
         if "username" in changes:
             user.changeUsername(changes["username"])
         if "email" in changes:
             user.changeEmail(changes["email"])
         if "new_password" in changes:
-            user.changePasswordHash(hash_password(changes["new_password"]))
+            user.changePasswordHash(self._hash_password(changes["new_password"]))
         if "security_question" in changes:
-            user.setRecoveryQuestion(changes["security_question"], hash_password(normalize_answer(changes["security_answer"])))
+            answer_hash = self._hash_password(normalize_answer(changes["security_answer"]))
+            user.setRecoveryQuestion(changes["security_question"], answer_hash)
         self.repository.save(user)
         if "new_password" in changes:
-            self.repository.delete_user_sessions(user.id, keep_hash=token_hash(current_token))
+            self.repository.delete_user_sessions(user.id, keep_hash=self._token_hash(token))
         return user
 
     def delete_account(self, user: User, password: str) -> None:
-        if not verify_password(password, user.passwordHash):
+        if not self._verify_password(password, user.passwordHash):
             raise ServiceError("invalid", "The password is incorrect. Your account was not deleted.")
         self.repository.delete(user)
 
@@ -92,28 +118,52 @@ class AccountService:
     def reset_password(self, details: dict) -> None:
         user = self.repository.user_by_username(details["username"])
         stored = user.securityAnswerHash if user and user.securityAnswerHash else DUMMY_HASH
-        valid = verify_password(normalize_answer(details["security_answer"]), stored)
+        valid = self._verify_password(normalize_answer(details["security_answer"]), stored)
         if user is None or not user.securityAnswerHash or not valid:
             raise ServiceError("invalid", "The username or recovery answer is incorrect.")
-        user.changePasswordHash(hash_password(details["new_password"]))
+        user.changePasswordHash(self._hash_password(details["new_password"]))
         self.repository.delete_user_sessions(user.id)
         self.repository.save(user)
 
 
 class TaskService:
-    def __init__(self, repository: TaskBuddyRepository):
+    def __init__(self, repository: TaskBuddyRepository) -> None:
         self.repository = repository
 
-    def list_tasks(self, user: User, view="active", search="", sort="newest", completion="all") -> list[Task]:
+    def list_tasks(self, user: User, view: str = "active", query: str = "",
+                   completion: str = "all", sort: str = "newest") -> list[Task]:
         self.repository.purge_expired_tasks(user.id, utc_now())
         tasks = self.repository.tasks_for_user(user.id, view)
-        task_filter = TaskFilter(
-            filterCriteria=search, sortField="title" if sort.startswith("title") else "createdAt",
-            sortOrder="ascending" if sort in {"oldest", "title_asc"} else "descending",
-        )
-        return task_filter.sortTasks(task_filter.filterTasks(tasks, completion))
+        tasks = self.search_tasks(tasks, query)
+        tasks = self.filter_tasks(tasks, completion)
+        field = "title" if sort.startswith("title") else "createdAt"
+        order = "ascending" if sort in {"oldest", "title_asc"} else "descending"
+        return self.sort_tasks(tasks, field, order)
 
-    def ensure_owner(self, user: User, item) -> None:
+    def search_tasks(self, tasks: list[Task], query: str) -> list[Task]:
+        query = query.strip().casefold()
+        if not query:
+            return tasks
+        return [
+            task for task in tasks
+            if query in task.title.casefold() or query in (task.description or "").casefold()
+        ]
+
+    def filter_tasks(self, tasks: list[Task], completion: str) -> list[Task]:
+        if completion == "all":
+            return tasks
+        return [task for task in tasks if task.isCompleted == (completion == "completed")]
+
+    def sort_tasks(self, tasks: list[Task], field: str, order: str) -> list[Task]:
+        if field == "title":
+            ordered = sorted(tasks, key=lambda task: (task.title.casefold(), task.id),
+                             reverse=order == "descending")
+        else:
+            ordered = sorted(tasks, key=lambda task: (task.createdAt, task.id),
+                             reverse=order == "descending")
+        return sorted(ordered, key=lambda task: not task.isPinned)
+
+    def _ensure_owner(self, user: User, item: ITask) -> None:
         if item.userId != user.id:
             raise ServiceError("not_found", "That item could not be found.")
 
@@ -122,7 +172,7 @@ class TaskService:
         item = self.repository.task_for_user(user.id, item_id)
         if item is None:
             raise ServiceError("not_found", "That task could not be found.")
-        self.ensure_owner(user, item)
+        self._ensure_owner(user, item)
         return item
 
     def _active_task(self, user: User, item_id: int) -> Task:
@@ -136,7 +186,7 @@ class TaskService:
         child = self.repository.subtask_for_user(user.id, item_id)
         if child is None:
             raise ServiceError("not_found", "That subtask could not be found.")
-        self.ensure_owner(user, child)
+        self._ensure_owner(user, child)
         self._active_task(user, child.parentTask.id)
         return child
 
@@ -184,7 +234,7 @@ class TaskService:
                 item.changeOrder(index)
         parent.updatedAt = utc_now()
 
-    def add_subtask(self, user: User, task_id: int, data: dict) -> Subtask:
+    def add_subtask(self, user: User, task_id: int, data: dict) -> bool:
         parent = self._active_task(user, task_id)
         position = data.get("order_position")
         if position is None:
@@ -193,9 +243,9 @@ class TaskService:
         parent.attachSubtask(child)
         self._order_children(parent, child, position)
         self.repository.add(child)
-        return child
+        return True
 
-    def edit_subtask(self, user: User, item_id: int, data: dict) -> Subtask:
+    def edit_subtask(self, user: User, item_id: int, data: dict) -> bool:
         child = self.get_subtask(user, item_id)
         if "title" in data:
             child.changeTitle(data["title"])
@@ -209,19 +259,21 @@ class TaskService:
                 child.parentTask.setCompleted(False)
         child.parentTask.updatedAt = utc_now()
         self.repository.save(child)
-        return child
+        return True
 
     def delete_subtask(self, user: User, item_id: int) -> None:
         child = self.get_subtask(user, item_id)
         parent = child.parentTask
         parent.detachSubtask(child)
         for index, item in enumerate(sorted(parent.subtasks, key=lambda s: (s.orderPosition, s.id))):
-            item.changeOrder(index)
+            if item.orderPosition != index:
+                item.changeOrder(index)
         self.repository.save(parent)
 
     def export_tasks(self, user: User) -> str:
-        self.repository.purge_expired_tasks(user.id, utc_now())
         tasks = self.repository.tasks_for_user(user.id, "all")
+        if not tasks:
+            raise ServiceError("conflict", "Add a task before exporting your list.")
         return json.dumps(
             {"exported_at": utc_now(), "tasks": [task_data(t) for t in sorted(tasks, key=lambda t: t.id)]},
             default=lambda value: value.isoformat(), ensure_ascii=False, indent=2,
@@ -229,48 +281,52 @@ class TaskService:
 
 
 class ReminderService:
-    def __init__(self, repository: TaskBuddyRepository, sender: EmailSender):
+    def __init__(self, repository: TaskBuddyRepository, sender: EmailSender) -> None:
         self.repository = repository
         self.sender = sender
+        self.poll_seconds: int = 0
+        self.running: bool = False
+        self._stop = Event()
+        self._thread: Thread | None = None
 
-    def ensure_owner(self, user: User, item) -> None:
+    def _ensure_owner(self, user: User, item: ITask) -> None:
         if item.userId != user.id:
             raise ServiceError("not_found", "That reminder could not be found.")
+        parent = item.parentTask if isinstance(item, Subtask) else item
+        if parent.isDeleted:
+            raise ServiceError("conflict", "Restore the task before changing its reminder.")
 
-    def set_reminder(self, user: User, item, data: dict) -> Reminder:
-        self.ensure_owner(user, item)
-        if item.reminder is not None:
+    def set_reminder(self, user: User, item: ITask, data: dict) -> bool:
+        self._ensure_owner(user, item)
+        if not item.addReminder(data["reminder_date"], data["email"]):
             raise ServiceError("conflict", "This item already has a reminder. Edit it instead.")
-        reminder = Reminder(item, data["reminder_date"], data["email"])
-        item.setReminder(reminder)
-        self.repository.add(reminder)
-        return reminder
+        self.repository.add(item.reminder)
+        return True
 
     def _get_reminder(self, user: User, item_id: int) -> Reminder:
         reminder = self.repository.reminder_for_user(user.id, item_id)
         if reminder is None:
             raise ServiceError("not_found", "That reminder could not be found.")
-        self.ensure_owner(user, reminder.task)
-        parent = reminder.task if reminder.task.kind == "task" else reminder.task.parentTask
-        if parent.isDeleted:
-            raise ServiceError("conflict", "Restore the parent task before changing its reminder.")
+        self._ensure_owner(user, reminder.task)
         return reminder
 
-    def edit_reminder(self, user: User, item_id: int, data: dict) -> Reminder:
-        reminder = self._get_reminder(user, item_id)
-        reminder.reschedule(data["reminder_date"])
-        reminder.changeRecipient(data["email"])
-        self.repository.save(reminder)
-        return reminder
+    def edit_reminder(self, user: User, item_id: int, data: dict) -> bool:
+        item = self._get_reminder(user, item_id).task
+        changed = item.editReminder(data["reminder_date"], data["email"])
+        if changed:
+            self.repository.save(item)
+        return changed
 
     def delete_reminder(self, user: User, item_id: int) -> None:
-        reminder = self._get_reminder(user, item_id)
-        reminder.task.removeReminder()
-        self.repository.delete(reminder)
+        item = self._get_reminder(user, item_id).task
+        item.deleteReminder()
+        self.repository.save(item)
 
-    def send_due_reminders(self, now) -> int:
+    def send_due_reminders(self, now: datetime) -> int:
         sent = 0
         for reminder in self.repository.due_reminders(now):
+            if self._stop.is_set():
+                break
             item = reminder.task
             try:
                 self.sender.send(
@@ -281,7 +337,37 @@ class ReminderService:
             except (OSError, smtplib.SMTPException):
                 LOGGER.warning("A reminder could not be emailed; it will be retried.")
                 continue
-            reminder.markSent(now)
+            reminder.markSent(utc_now())
             self.repository.save(reminder)
             sent += 1
         return sent
+
+    def start_scheduler(self, interval_seconds: int) -> None:
+        if self.running:
+            return
+        if interval_seconds <= 0:
+            raise ValueError("The reminder check interval must be positive.")
+        self.sender.settings.require_email_settings()
+        self.poll_seconds = interval_seconds
+        self._stop.clear()
+        self.running = True
+        self._thread = Thread(target=self._check_schedule, name="taskbuddy-reminders", daemon=True)
+        self._thread.start()
+
+    def _check_schedule(self) -> None:
+        try:
+            while not self._stop.is_set():
+                try:
+                    with self.repository.transaction():
+                        self.send_due_reminders(utc_now())
+                except Exception:
+                    LOGGER.exception("The reminder check failed; it will be retried.")
+                self._stop.wait(self.poll_seconds)
+        finally:
+            self.running = False
+
+    def stop_scheduler(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+            self._thread = None

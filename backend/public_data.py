@@ -1,12 +1,16 @@
 """Public data conversion shared by controllers and the JSON export format."""
+from Reminder import Reminder
+from Subtask import Subtask
+from Task import Task
+from User import User
 
 
-def user_data(user):
+def user_data(user: User) -> dict:
     return {"user_id": user.id, "username": user.username,
             "email": user.email, "created_at": user.createdAt}
 
 
-def reminder_data(reminder):
+def reminder_data(reminder: Reminder | None) -> dict | None:
     if reminder is None:
         return None
     item = reminder.task
@@ -17,7 +21,7 @@ def reminder_data(reminder):
     }
 
 
-def subtask_data(item):
+def subtask_data(item: Subtask) -> dict:
     return {
         "subtask_id": item.id, "task_id": item.parentTask.id, "user_id": item.userId,
         "title": item.title, "description": item.description or "",
@@ -26,7 +30,7 @@ def subtask_data(item):
     }
 
 
-def task_data(item):
+def task_data(item: Task) -> dict:
     return {
         "task_id": item.id, "user_id": item.userId, "title": item.title,
         "description": item.description or "", "is_pinned": item.isPinned,
