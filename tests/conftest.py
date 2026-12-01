@@ -7,7 +7,7 @@ from backend.main import create_app
 
 @pytest.fixture
 def client(tmp_path):
-    settings = Settings(database_backend="sqlite", sqlite_path=tmp_path / "taskbuddy.db")
+    settings = Settings(sqlite_path=tmp_path / "taskbuddy.db")
     with TestClient(create_app(settings)) as test_client:
         yield test_client
 
