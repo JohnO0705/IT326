@@ -14,7 +14,7 @@ def main() -> int:
         return 0
     except (ValueError, RuntimeError, *DATABASE_ERRORS) as error:
         print(f"Database setup could not finish: {error}", file=sys.stderr)
-        print("For Oracle, check .env, the SID, and your campus/VPN connection.", file=sys.stderr)
+        print("Check that TaskBuddy can write to the database folder.", file=sys.stderr)
         return 1
     finally:
         if database is not None:

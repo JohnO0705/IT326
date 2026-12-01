@@ -1,18 +1,16 @@
 # TaskBuddy
 
 TaskBuddy is the IT 326 group's desktop task manager. It uses Python, Tkinter,
-FastAPI, and SQLAlchemy. SQLite runs the local demo, and Oracle 19c is the school
-database target.
+FastAPI, and SQLAlchemy. Accounts, tasks, subtasks, and reminders are saved
+in a SQLite file on the computer running TaskBuddy.
 
-## Run the demo
+## Run TaskBuddy
 
 On Windows, extract the project into a normal folder and double-click
 **StartDemo.bat**. Keep the files together. You need **Python 3.10 or newer**
 with Tkinter, plus internet access for the first package download.
 
 The launcher creates `.venv` inside the project and installs the packages there.
-It does not install them globally. Running it again also installs any newly
-required packages, including SQLAlchemy.
 
 Alternatively, open PowerShell in the project folder:
 
@@ -26,9 +24,10 @@ If `py` is unavailable, use `python -m venv .venv` for the first command.
 On macOS or Linux, use `python3` to create the environment and
 `.venv/bin/python` for the other commands. Tkinter must be installed.
 
-Demo data is saved in `data/taskbuddy-demo.db`. Demo accounts and tasks are
-separate from Oracle. Closing and reopening the application keeps saved data.
-The demo starts its own local backend and stops it when the window closes.
+TaskBuddy creates `data/taskbuddy-demo.db` the first time it starts. Closing
+and reopening the application keeps your saved data. Each installation uses its
+own database file. The launcher starts the backend on your computer and stops
+it when the window closes.
 
 ### Updating an older copy
 
@@ -36,7 +35,7 @@ Close TaskBuddy and its backend. If you're updating from a ZIP, extract it into
 a new folder and copy your existing `data` folder and local `.env` there. Run
 **StartDemo.bat** from the new folder. Update the desktop and backend together.
 
-The demo automatically adds the new database fields. Before upgrading an older
+TaskBuddy automatically adds any missing database fields. Before upgrading an older
 database, it saves a backup beside it named
 `taskbuddy-demo.db.before-orm-<timestamp>.bak`. Accounts, passwords, tasks,
 subtasks, reminders, and valid sessions are preserved.
@@ -72,51 +71,23 @@ Create at least one task before exporting. The JSON file includes both
 **My tasks** and **Hidden tasks**, regardless of the current search or filter.
 It leaves out deleted tasks and account credentials.
 
-## Connect to the school database
+## Run the backend and desktop separately
 
-Use the credentials and connection directions provided for class. Connect to
-the ISU VPN when working off campus, and confirm the login in SQL Developer.
+After installing the packages, start the backend and leave its terminal open:
 
-1. Install `requirements.txt` in the project virtual environment.
-2. Copy `.env.example` to `.env`:
+```powershell
+.\.venv\Scripts\python.exe run_server.py
+```
 
-   ```powershell
-   Copy-Item .env.example .env
-   ```
+Start the desktop in a second terminal:
 
-3. Fill in `TASKBUDDY_DB_USERNAME` and `TASKBUDDY_DB_PASSWORD` locally. Keep
-   `TASKBUDDY_DB=oracle`. The supplied connection uses host `10.110.10.90`,
-   port `1521`, and **SID** `oracle`. Enclose passwords containing `#` or spaces
-   in double quotes. Do not upload `.env`.
-4. Create or upgrade the TaskBuddy tables:
+```powershell
+.\.venv\Scripts\python.exe run_desktop.py
+```
 
-   ```powershell
-   .\.venv\Scripts\python.exe setup_database.py
-   ```
-
-   This creates missing tables and adds the new columns to the first-version
-   schema. It preserves existing rows. Run this setup explicitly for Oracle;
-   normal backend startup does not change the Oracle schema.
-5. Start the backend and keep its terminal open:
-
-   ```powershell
-   .\.venv\Scripts\python.exe run_server.py
-   ```
-
-6. Start the desktop from a second terminal:
-
-   ```powershell
-   .\.venv\Scripts\python.exe run_desktop.py
-   ```
-
-The footer should say **Connected to Oracle**. The school's database login is
-used by the backend. Each person creates a separate TaskBuddy account inside
-the application. SQL Developer does not need to stay open.
-
-`python-oracledb` runs in Thin mode through SQLAlchemy. The live school Oracle
-connection still needs to be checked from a computer with campus/VPN access.
-The SQL files in `sql/` show the current table definitions; use the setup script
-to upgrade existing tables.
+Both launch methods use the same SQLite file. To use a different file, copy
+`.env.example` to `.env` and set `TASKBUDDY_SQLITE_PATH`. The backend creates or
+upgrades the tables on startup. You can also run `setup_database.py` by itself.
 
 ## Configure email reminders
 
@@ -138,10 +109,9 @@ Use the host, port, and authentication your provider requires. For a provider
 using SSL on port 465, set `TASKBUDDY_SMTP_SSL=true` and
 `TASKBUDDY_SMTP_STARTTLS=false`. Keep the real credentials in `.env`.
 
-Restart the backend after changing settings. The same settings work with the
-local demo. The backend must stay running for emails to be sent; closing the
-combined demo also stops its reminder scheduler. Overdue unsent reminders are checked
-again after startup.
+Restart the backend after changing settings. The backend must stay running
+for emails to be sent. Closing the app when using `StartDemo.bat` also stops
+the backend. The scheduler checks overdue unsent reminders after startup.
 
 The scheduler checks every 30 seconds by default. It sends reminders for unfinished
 tasks and subtasks, including hidden tasks. Completed or deleted parent tasks
@@ -159,7 +129,7 @@ The code follows the [TaskBuddy class diagram](https://lucid.app/lucidchart/ba7c
 The desktop sends HTTP requests to FastAPI. Controllers read the request models
 and call services. Services apply account and task rules, use domain objects to
 change data, and ask the repository to save it. The repository uses SQLAlchemy
-to read and write the selected database.
+to read and write the local SQLite database.
 
 Domain classes keep their own data and make local changes. `Task` and `Subtask`
 share their fields and reminder methods through `ITask`. Each owns at most one
@@ -168,7 +138,7 @@ classes can work without opening a database connection.
 
 | File or folder | Responsibility |
 | --- | --- |
-| `StartDemo.bat`, `run_demo.py` | Prepare the local environment and run the demo. |
+| `StartDemo.bat`, `run_demo.py` | Start the desktop and its local backend. |
 | `run_server.py`, `run_desktop.py` | Run the backend and desktop separately. |
 | `ITask.py` | Abstract base with shared task attributes and local changes. |
 | `Task.py` | Main task data and its subtask collection. |
@@ -225,18 +195,15 @@ deletes its sessions, tasks, subtasks, and reminders.
 
 With the backend running, open `http://127.0.0.1:8000/docs`. Registration and login
 return an `access_token`; paste it into **Authorize** to try protected routes.
-The combined demo prints its own documentation address in the terminal.
+The launcher prints its own documentation address in the terminal.
 
 - **Missing Python:** install Python, then reopen the terminal.
 - **Missing modules:** install `requirements.txt` with the virtual environment's Python.
-- **Server unavailable:** start the backend and check `TASKBUDDY_API_URL`, or use the combined demo.
-- **Oracle connection fails:** check credentials, SID, and campus/VPN access.
+- **Server unavailable:** start the backend and check `TASKBUDDY_API_URL`, or use `StartDemo.bat`.
+- **Database won't open:** check that TaskBuddy can write to the folder that contains the SQLite file.
 - **Schema needs updating:** run `setup_database.py`, then restart the backend.
 - **No reminder email:** check SMTP settings, keep the backend running, and check its terminal for delivery errors.
 - **Port 8000 is busy:** stop the other backend or update both `TASKBUDDY_API_PORT` and `TASKBUDDY_API_URL`.
-
-The supplied launchers run a local backend. Shared server hosting is a separate
-deployment step.
 
 ## Verification
 
@@ -247,7 +214,6 @@ were not sent twice, and could be rescheduled.
 
 ## Remaining Work
 
-- Set up and test the connection to the school's Oracle database, including saving and loading accounts, tasks, subtasks, and reminders.
 - Configure a real email provider and check that scheduled reminder emails arrive.
 - Run the updated application on the team's Windows computers and fix any issues found.
 - Add unit tests in a later deliverable.

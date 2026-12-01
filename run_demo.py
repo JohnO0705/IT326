@@ -1,4 +1,3 @@
-from dataclasses import replace
 import socket
 import sys
 import threading
@@ -14,7 +13,7 @@ from desktop.app import TaskBuddyApp
 
 
 def main() -> int:
-    settings = replace(Settings.from_env(), database_backend="sqlite")
+    settings = Settings.from_env()
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     port = listener.getsockname()[1]
@@ -22,7 +21,7 @@ def main() -> int:
     server = uvicorn.Server(uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=lambda: server.run(sockets=[listener]), daemon=True)
     thread.start()
-    print(f"TaskBuddy local demo. Database: {settings.sqlite_path}")
+    print(f"TaskBuddy local database: {settings.sqlite_path}")
     print(f"Local API documentation: {url}/docs")
     local_http = build_opener(ProxyHandler({}))
     try:
