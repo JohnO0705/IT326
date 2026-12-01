@@ -413,7 +413,7 @@ class TaskBuddyApp(tk.Tk):
 
         def connected(result):
             self.email_reminders_enabled = result.get("email_reminders", False)
-            self.server_description = "Local demo - data is saved on this computer" if result["database"] == "sqlite" else "Connected to Oracle"
+            self.server_description = "Saved on this computer"
             self.connection_var.set(self.server_description)
 
         def unavailable(error):
