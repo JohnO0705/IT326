@@ -133,7 +133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health", tags=["Status"])
     def health():
         database.ping()
-        return {"status": "ok", "database": settings.database_backend,
+        return {"status": "ok", "database": "sqlite",
                 "version": VERSION, "email_reminders": settings.email_configured}
 
     @app.post("/auth/register", response_model=SessionResponse, status_code=201, tags=["Accounts"])

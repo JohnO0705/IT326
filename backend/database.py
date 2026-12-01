@@ -2,16 +2,14 @@ from datetime import datetime, timezone
 import sqlite3
 from threading import Lock
 
-import oracledb
 from sqlalchemy import (
     Boolean, CheckConstraint, Column, ForeignKey, Identity, Index, Integer,
-    MetaData, String, Table, Text, create_engine, event, inspect, select,
+    MetaData, String, Table, Text, create_engine, event, select,
 )
-from sqlalchemy.dialects.oracle import TIMESTAMP
 from sqlalchemy.engine import Dialect, Engine, URL
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, registry, relationship, sessionmaker
-from sqlalchemy.types import TypeDecorator, TypeEngine
+from sqlalchemy.types import TypeDecorator
 
 from LoginSession import LoginSession
 from Reminder import Reminder
@@ -21,25 +19,20 @@ from User import User
 from backend.config import Settings
 from backend.migrations import missing_columns, upgrade_columns
 
-DATABASE_ERRORS = (SQLAlchemyError, sqlite3.DatabaseError, oracledb.DatabaseError)
+DATABASE_ERRORS = (SQLAlchemyError, sqlite3.DatabaseError)
 
 
 class UTCDateTime(TypeDecorator):
     impl = String(40)
     cache_ok = True
 
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine:
-        if dialect.name == "oracle":
-            return dialect.type_descriptor(TIMESTAMP())
-        return dialect.type_descriptor(String(40))
-
-    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | str | None:
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> str | None:
         if value is None:
             return None
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
         value = value.astimezone(timezone.utc).replace(tzinfo=None)
-        return value if dialect.name == "oracle" else value.isoformat(timespec="microseconds")
+        return value.isoformat(timespec="microseconds")
 
     def process_result_value(self, value: datetime | str | None, dialect: Dialect) -> datetime | None:
         if value is None:
@@ -143,10 +136,6 @@ class Database:
         self.engine: Engine | None = None
         self.sessionFactory: sessionmaker[Session] | None = None
 
-    @property
-    def is_oracle(self) -> bool:
-        return self.settings.database_backend == "oracle"
-
     @staticmethod
     def _configure_models() -> None:
         global _configured
@@ -201,55 +190,32 @@ class Database:
         if self.engine is not None:
             return self.engine
         self._configure_models()
-        if self.is_oracle:
-            self.settings.require_oracle_credentials()
-            url = URL.create(
-                "oracle+oracledb", username=self.settings.database_username,
-                password=self.settings.database_password,
-                host=self.settings.database_host, port=self.settings.database_port,
-                database=self.settings.database_sid,
-            )
-            engine = create_engine(
-                url, pool_size=4, max_overflow=0, pool_timeout=5,
-                pool_pre_ping=True, hide_parameters=True,
-                connect_args={"tcp_connect_timeout": 8, "retry_count": 0},
-            )
+        self.settings.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+        engine = create_engine(
+            URL.create("sqlite", database=str(self.settings.sqlite_path.resolve())),
+            connect_args={"check_same_thread": False, "timeout": 15},
+            pool_pre_ping=True, hide_parameters=True,
+        )
 
-            @event.listens_for(engine, "connect")
-            def oracle_timeout(connection, record):
-                connection.call_timeout = 10000
-        else:
-            self.settings.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
-            engine = create_engine(
-                URL.create("sqlite", database=str(self.settings.sqlite_path.resolve())),
-                connect_args={"check_same_thread": False, "timeout": 15},
-                pool_pre_ping=True, hide_parameters=True,
-            )
+        @event.listens_for(engine, "connect")
+        def sqlite_options(connection, record):
+            cursor = connection.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON")
+            cursor.execute("PRAGMA busy_timeout = 15000")
+            cursor.close()
 
-            @event.listens_for(engine, "connect")
-            def sqlite_options(connection, record):
-                cursor = connection.cursor()
-                cursor.execute("PRAGMA foreign_keys = ON")
-                cursor.execute("PRAGMA busy_timeout = 15000")
-                cursor.close()
         self.sessionFactory = sessionmaker(bind=engine, expire_on_commit=False)
         self.engine = engine
         return engine
 
     def open(self) -> None:
-        engine = self._create_engine()
-        if not self.is_oracle:
-            self.initialize_schema()
-        else:
-            inspector = inspect(engine)
-            if any(not inspector.has_table(t.name) for t in metadata.sorted_tables) or missing_columns(engine, metadata):
-                raise RuntimeError("Run python setup_database.py to create or upgrade the TaskBuddy tables.")
+        self.initialize_schema()
         self.ping()
 
     def initialize_schema(self) -> list[str]:
         engine = self._create_engine()
         messages = []
-        if not self.is_oracle and missing_columns(engine, metadata):
+        if missing_columns(engine, metadata):
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
             backup = self.settings.sqlite_path.with_name(self.settings.sqlite_path.name + f".before-orm-{stamp}.bak")
             with sqlite3.connect(self.settings.sqlite_path) as source:

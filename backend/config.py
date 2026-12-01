@@ -12,12 +12,6 @@ def env_bool(name: str, default: bool) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
-    database_backend: str = "oracle"
-    database_host: str = "10.110.10.90"
-    database_port: int = 1521
-    database_sid: str = "oracle"
-    database_username: str = ""
-    database_password: str = ""
     sqlite_path: Path = PROJECT_ROOT / "data" / "taskbuddy-demo.db"
     api_host: str = "127.0.0.1"
     api_port: int = 8000
@@ -35,9 +29,6 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         load_dotenv(PROJECT_ROOT / ".env", override=False)
-        backend = os.getenv("TASKBUDDY_DB", "oracle").strip().lower()
-        if backend not in {"oracle", "sqlite"}:
-            raise ValueError("TASKBUDDY_DB must be oracle or sqlite.")
         path = Path(os.getenv("TASKBUDDY_SQLITE_PATH", "data/taskbuddy-demo.db"))
         if not path.is_absolute():
             path = PROJECT_ROOT / path
@@ -50,12 +41,6 @@ class Settings:
         if not 1 <= hours <= 168 or not 5 <= interval <= 3600:
             raise ValueError("Use 1-168 session hours and a 5-3600 second reminder interval.")
         return cls(
-            database_backend=backend,
-            database_host=os.getenv("TASKBUDDY_DB_HOST", "10.110.10.90").strip(),
-            database_port=int(os.getenv("TASKBUDDY_DB_PORT", "1521")),
-            database_sid=os.getenv("TASKBUDDY_DB_SID", "oracle").strip(),
-            database_username=os.getenv("TASKBUDDY_DB_USERNAME", "").strip(),
-            database_password=os.getenv("TASKBUDDY_DB_PASSWORD", ""),
             sqlite_path=path,
             api_host=os.getenv("TASKBUDDY_API_HOST", "127.0.0.1"),
             api_port=port,
@@ -70,10 +55,6 @@ class Settings:
             smtp_ssl=env_bool("TASKBUDDY_SMTP_SSL", False),
             reminder_poll_seconds=interval,
         )
-
-    def require_oracle_credentials(self) -> None:
-        if not self.database_username or not self.database_password:
-            raise ValueError("Fill in the Oracle credentials in .env, or run python run_demo.py.")
 
     @property
     def email_configured(self) -> bool:
