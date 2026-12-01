@@ -1,9 +1,12 @@
-"""Controllers translate API models to service inputs and public responses."""
-
 from User import User
-from backend.public_data import reminder_data, subtask_data, task_data, user_data
-from backend.schemas import CreateSubtaskRequest, CreateTaskRequest, DeleteAccountRequest, EditAccountRequest, LoginRequest, PasswordResetRequest, RegisterRequest, ReminderResponse, SessionResponse, SubtaskResponse, TaskResponse, UserResponse
+from backend.public_data import subtask_data, task_data, user_data
+from backend.schemas import (
+    CreateSubtaskRequest, CreateTaskRequest, DeleteAccountRequest, EditAccountRequest,
+    LoginRequest, PasswordResetRequest, RegisterRequest, ReminderRequest, SessionResponse,
+    SubtaskResponse, TaskResponse, UpdateSubtaskRequest, UpdateTaskRequest, UserResponse,
+)
 from backend.services import AccountService, ReminderService, TaskService
+
 
 class AccountController:
     def __init__(self, service: AccountService) -> None:
