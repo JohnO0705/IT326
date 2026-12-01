@@ -1,5 +1,3 @@
-"""FastAPI routing and request-scoped controllers."""
-
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Iterator
@@ -20,11 +18,10 @@ from backend.controllers import AccountController, TaskController
 from backend.database import DATABASE_ERRORS, Database
 from backend.email_sender import EmailSender
 from backend.errors import ServiceError
-from backend.reminder_worker import run_reminder_worker
 from backend.repository import TaskBuddyRepository
 from backend.schemas import (
     CreateSubtaskRequest, CreateTaskRequest, DeleteAccountRequest, EditAccountRequest,
-    LoginRequest, PasswordResetRequest, RegisterRequest, ReminderRequest, ReminderResponse,
+    LoginRequest, PasswordResetRequest, RegisterRequest, ReminderRequest,
     SessionResponse, SubtaskResponse, TaskResponse, UpdateSubtaskRequest, UpdateTaskRequest,
     UserResponse,
 )
