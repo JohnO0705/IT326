@@ -242,7 +242,7 @@ class ReminderDialog(tk.Toplevel):
         self.email_entry = entry_field(frame, "Send reminder to", self.reminder["email"] if self.reminder else app.user["email"])
         text = "Email reminders are sent while the backend is running."
         if not app.email_reminders_enabled:
-            text = "Email delivery has not been configured on this server. You can save a reminder, but it will not be emailed until delivery is configured."
+            text = "Reminders are saved in TaskBuddy. To send them by email, follow the email setup in the README."
         if self.reminder and self.reminder.get("sent_at"):
             text += "\nLast sent: " + readable_date(self.reminder["sent_at"]) + ". Choose a new time to send it again."
         ttk.Label(frame, text=text, style="Muted.TLabel", wraplength=565).pack(anchor="w", pady=(6, 12))
