@@ -19,6 +19,14 @@ MUTED = "#64748b"
 BLUE = "#315cda"
 ERROR = "#b42318"
 
+AUTH_CREAM = "#faf3e9"
+AUTH_INK = "#322735"
+AUTH_MUTED = "#695a6c"
+AUTH_PLUM = "#653961"
+AUTH_LAVENDER = "#ede2f5"
+AUTH_PEACH = "#f7d3bd"
+AUTH_EDGE = "#e8dbd6"
+
 SORT_OPTIONS = {"Newest first": "newest", "Oldest first": "oldest",
                 "Title A-Z": "title_asc", "Title Z-A": "title_desc"}
 STATUS_OPTIONS = {"All statuses": "all", "Incomplete": "open", "Completed": "completed"}
@@ -30,6 +38,67 @@ class AdminTestAccount:
     user_id: int
     username: str
     password: str = field(repr=False)
+
+
+class AuthField(ttk.Frame):
+    def __init__(self, parent: ttk.Frame, label: str, *, password: bool = False, rule: str = "") -> None:
+        super().__init__(parent, style="AuthCard.TFrame")
+        self.rule = rule
+        self.error = ""
+        self.on_edit: Callable[[], None] | None = None
+        ttk.Label(self, text=label, style="AuthField.TLabel").pack(anchor="w")
+        self.entry = ttk.Entry(self, style="Auth.TEntry", width=1, show="*" if password else "")
+        self.entry.pack(fill="x", pady=(4, 0))
+        if rule:
+            self.feedback = ttk.Label(self, style="AuthHint.TLabel", wraplength=303)
+            self.feedback.pack(anchor="w", pady=(3, 0))
+            self.entry.bind("<FocusIn>", self.refresh_feedback)
+            self.entry.bind("<FocusOut>", self.refresh_feedback)
+            self.entry.configure(validate="key", validatecommand=self.entry.register(self.edited))
+
+    def refresh_feedback(self, event: tk.Event | None = None) -> None:
+        focused = event.type == tk.EventType.FocusIn if event else self.entry == self.focus_get()
+        text = self.error or (self.rule if focused else "")
+        self.feedback.configure(text=text, style="AuthError.TLabel" if self.error else "AuthHint.TLabel")
+
+    def set_error(self, message: str) -> None:
+        self.error = message
+        self.entry.state(["invalid"] if message else ["!invalid"])
+        self.refresh_feedback()
+
+    def clear_error(self) -> None:
+        if self.error:
+            self.set_error("")
+
+    def edited(self) -> bool:
+        self.clear_error()
+        if self.on_edit:
+            self.on_edit()
+        return True
+
+
+def planner_illustration(parent: ttk.Frame, title_font: str) -> tk.Canvas:
+    art = tk.Canvas(parent, width=236, height=246, background=AUTH_CREAM, highlightthickness=0)
+    art.create_oval(10, 34, 221, 230, fill=AUTH_LAVENDER, outline="")
+    art.create_polygon(64, 48, 203, 65, 186, 216, 48, 198, fill=AUTH_PEACH, outline="")
+    art.create_polygon(47, 57, 176, 44, 190, 199, 59, 212, fill="#d7c0df", outline="")
+    art.create_polygon(40, 50, 169, 38, 183, 193, 52, 205, fill=WHITE, outline=AUTH_PLUM, width=1.5)
+    art.create_polygon(80, 37, 129, 33, 131, 55, 82, 59, fill=AUTH_PEACH, outline="")
+    art.create_text(65, 76, text="Today", anchor="w", font=(title_font, 18, "bold"), fill=AUTH_INK)
+    for n, y in enumerate((105, 133, 161)):
+        box_fill = AUTH_LAVENDER if n < 2 else WHITE
+        art.create_rectangle(67, y, 80, y + 13, fill=box_fill, outline="#8b638e")
+        if n < 2:
+            art.create_line(70, y + 6, 73, y + 9, 79, y + 2, fill=AUTH_PLUM, width=2,
+                            capstyle="round", joinstyle="round")
+        art.create_line(91, y + 6, 147 - (n % 2) * 15, y + 6, fill="#cdb7d5", width=3, capstyle="round")
+    art.create_oval(169, 158, 216, 205, fill=AUTH_PEACH, outline=AUTH_PLUM, width=1.5)
+    art.create_line(181, 181, 190, 190, 204, 173, fill=AUTH_PLUM, width=3, capstyle="round", joinstyle="round")
+    art.create_polygon(204, 37, 208, 47, 218, 50, 208, 53, 204, 63, 201, 53, 191, 50, 201, 47,
+                       fill="#a776a9", outline="")
+    art.create_oval(20, 180, 28, 188, fill="#e5a990", outline="")
+    art.create_oval(183, 225, 190, 232, fill="#bc97c4", outline="")
+    return art
 
 
 def is_local_backend(api_url: str) -> bool:
@@ -382,27 +451,50 @@ class TaskBuddyApp(tk.Tk):
         style.configure("Treeview.Heading", padding=(8, 10), font=("Segoe UI", 10, "bold"), background="#edf1f8", foreground=MUTED)
         style.map("Treeview", background=[("selected", "#dfe8ff")], foreground=[("selected", "#17317a")])
 
-        family = "Segoe UI" if "Segoe UI" in tkfont.families(self) else tkfont.nametofont("TkDefaultFont", root=self).actual("family")
-        edge = "#dce4ee"
-        style.configure("SignIn.TFrame", background=WHITE, borderwidth=1, relief="solid", bordercolor=edge,
-                        lightcolor=edge, darkcolor=edge)
-        style.configure("SignInBrand.TLabel", background=WHITE, foreground=BLUE, font=(family, 12, "bold"))
-        style.configure("SignInTitle.TLabel", background=WHITE, foreground=INK, font=(family, 26, "bold"))
-        style.configure("SignInHint.TLabel", background=WHITE, foreground=MUTED, font=(family, 10))
-        style.configure("SignInField.TLabel", background=WHITE, foreground=INK, font=(family, 10, "bold"))
-        style.configure("SignInError.TLabel", background=WHITE, foreground=ERROR, font=(family, 10))
-        style.configure("SignInInfo.TLabel", background=WHITE, foreground=BLUE, font=(family, 10))
-        style.configure("SignIn.TEntry", padding=(11, 9), font=(family, 11), foreground=INK,
-                        fieldbackground="#f8faff", bordercolor=edge, lightcolor=edge, darkcolor=edge)
-        style.map("SignIn.TEntry", fieldbackground=[("focus", WHITE)], bordercolor=[("focus", BLUE)])
-        style.configure("SignIn.Primary.TButton", padding=(14, 11), font=(family, 11, "bold"),
-                        lightcolor=BLUE, darkcolor=BLUE)
-        style.configure("QuickSignIn.TButton", padding=(14, 9), font=(family, 10, "bold"),
-                        background="#edf2ff", foreground=BLUE, bordercolor="#dce6ff",
-                        lightcolor="#dce6ff", darkcolor="#dce6ff")
-        style.map("QuickSignIn.TButton", background=[("active", "#dfe9ff")])
-        style.configure("SignInLink.TButton", padding=(6, 7), font=(family, 10), background=WHITE,
-                        foreground=BLUE, borderwidth=0, lightcolor=WHITE, darkcolor=WHITE)
+        self.configure_auth_styles(style)
+
+    def configure_auth_styles(self, style: ttk.Style) -> None:
+        families = set(tkfont.families(self))
+        default = tkfont.nametofont("TkDefaultFont", root=self).actual("family")
+        family = "Segoe UI" if "Segoe UI" in families else default
+        self.planner_title_font = next((face for face in ("Georgia", "Liberation Serif") if face in families), family)
+        style.configure("AuthBackdrop.TFrame", background=AUTH_CREAM)
+        style.configure("AuthCard.TFrame", background=WHITE)
+        style.configure("AuthPanel.TFrame", background=WHITE, borderwidth=1, relief="solid",
+                        bordercolor=AUTH_EDGE, lightcolor=AUTH_EDGE, darkcolor=AUTH_EDGE)
+        for name, color, font in (
+            ("Brand", AUTH_PLUM, (family, 12, "bold")),
+            ("Title", AUTH_INK, (self.planner_title_font, 31, "bold")),
+            ("Section", AUTH_INK, (family, 12, "bold")),
+            ("Intro", AUTH_MUTED, (family, 11)),
+            ("Field", AUTH_INK, (family, 10, "bold")),
+            ("Hint", AUTH_MUTED, (family, 9)),
+            ("Error", ERROR, (family, 9)),
+            ("Info", AUTH_PLUM, (family, 10)),
+        ):
+            style.configure(f"Auth{name}.TLabel", background=WHITE, foreground=color, font=font)
+        style.configure("AuthBadge.TLabel", background=AUTH_LAVENDER, foreground=AUTH_PLUM,
+                        padding=(9, 4), font=(family, 9, "bold"))
+        style.configure("AuthFooter.TLabel", background=AUTH_CREAM, foreground=AUTH_MUTED, font=(family, 9))
+
+        edge = "#cdbdca"
+        style.configure("Auth.TEntry", padding=(10, 7), font=(family, 11), foreground=AUTH_INK,
+                        fieldbackground="#fdfaf8", bordercolor=edge, lightcolor=edge, darkcolor=edge,
+                        selectbackground=AUTH_LAVENDER, selectforeground=AUTH_INK, insertcolor=AUTH_INK)
+        border_states = [("invalid", ERROR), ("focus", AUTH_PLUM)]
+        style.map("Auth.TEntry", fieldbackground=[("focus", WHITE)], bordercolor=border_states,
+                  lightcolor=border_states, darkcolor=border_states)
+
+        style.configure("AuthPrimary.TButton", padding=(14, 10), font=(family, 11, "bold"),
+                        background=AUTH_PLUM, foreground=WHITE, borderwidth=0, relief="flat")
+        plum_states = [("disabled", "#8e6c8b"), ("pressed", "#482744"), ("active", "#754570")]
+        style.map("AuthPrimary.TButton", background=plum_states, foreground=[("disabled", WHITE)],
+                  bordercolor=plum_states, lightcolor=plum_states, darkcolor=plum_states)
+        style.configure("AuthLink.TButton", padding=(6, 6), font=(family, 10), background=WHITE,
+                        foreground=AUTH_PLUM, borderwidth=0, relief="flat", bordercolor=WHITE,
+                        lightcolor=WHITE, darkcolor=WHITE)
+        style.map("AuthLink.TButton", background=[("active", AUTH_LAVENDER)],
+                  foreground=[("disabled", AUTH_MUTED)])
 
     def reset_screen(self) -> None:
         self.generation += 1
@@ -427,65 +519,62 @@ class TaskBuddyApp(tk.Tk):
         self.subtasks_by_id = {}
         self.auth_mode = mode
         sign_in = mode == "login"
-        card = ttk.Frame(self.shell, style="SignIn.TFrame" if sign_in else "Card.TFrame", padding=32 if sign_in else 28)
-        card.place(relx=0.5, rely=0.48, anchor="center", width=460 if sign_in else 500)
+        self.shell.configure(style="AuthBackdrop.TFrame")
+        self.shell.columnconfigure(0, weight=1)
+        self.shell.rowconfigure(0, weight=1)
+        stage = ttk.Frame(self.shell, style="AuthBackdrop.TFrame")
+        stage.grid(row=0, column=0, padx=20, pady=(18, 4))
+        stage.columnconfigure(0, minsize=420 if sign_in else 718)
+        card = ttk.Frame(stage, style="AuthPanel.TFrame", padding=(32, 27 if sign_in else 22))
+        card.grid(row=0, column=0, sticky="ew")
+        self.show_auth_brand(card)
+        ttk.Label(card, text="Sign in" if sign_in else "Create account", style="AuthTitle.TLabel").pack(
+            anchor="w", pady=(9, 3 if sign_in else 12))
         if sign_in:
-            ttk.Label(card, text="TaskBuddy", style="SignInBrand.TLabel").pack(anchor="w")
-            ttk.Label(card, text="Sign in", style="SignInTitle.TLabel").pack(anchor="w", pady=(8, 2))
-            hint = ("Admin test mode. Test data clears when you close TaskBuddy." if self.admin_mode
-                    else "Open your task list and reminders.")
-            ttk.Label(card, text=hint, style="SignInHint.TLabel", wraplength=392).pack(anchor="w", pady=(0, 24))
+            illustration = planner_illustration(stage, self.planner_title_font)
+            illustration.grid(row=0, column=1, padx=(42, 0))
+            self.shell.bind("<Configure>", lambda event: illustration.grid() if event.width >= 880
+                            else illustration.grid_remove())
+            hint = ("Test data clears when you close TaskBuddy." if self.admin_mode
+                    else "A little space for all your plans.")
+            ttk.Label(card, text=hint, style="AuthIntro.TLabel", wraplength=350).pack(anchor="w", pady=(0, 21))
+            self.auth_fields = {"username": AuthField(card, "Username"),
+                                "password": AuthField(card, "Password", password=True)}
+            for form_field in self.auth_fields.values():
+                form_field.pack(fill="x", pady=(0, 13))
         else:
-            ttk.Label(card, text="TaskBuddy", style="Heading.TLabel").pack(anchor="w")
-            ttk.Label(card, text="Create your account", style="Muted.TLabel").pack(anchor="w", pady=(6, 18))
-        self.login_username = self.auth_field(card, "Username", sign_in=sign_in)
-        if mode == "register":
-            ttk.Label(card, text="3-40 letters, numbers, periods, underscores or hyphens",
-                      style="Muted.TLabel", wraplength=440).pack(anchor="w", pady=(0, 6))
-            self.register_email = self.auth_field(card, "Email")
-        self.login_password = self.auth_field(card, "Password", password=True, sign_in=sign_in)
+            self.auth_fields = self.registration_fields(card)
+
+        self.login_username = self.auth_fields["username"].entry
+        self.login_password = self.auth_fields["password"].entry
         if sign_in and self.admin_test_account:
             self.login_username.insert(0, self.admin_test_account.username)
             self.login_password.insert(0, self.admin_test_account.password)
-        if mode == "register":
-            ttk.Label(card, text="Use 8-128 characters.", style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
-            self.register_confirm = self.auth_field(card, "Confirm password", password=True)
-            self.register_question = self.auth_field(card, "Recovery question")
-            self.register_answer = self.auth_field(card, "Recovery answer", password=True)
-            ttk.Label(card, text="Choose an answer you will remember. Answers are not case sensitive.",
-                      style="Muted.TLabel", wraplength=440).pack(anchor="w", pady=(0, 5))
-        self.login_error = tk.StringVar(value=message)
-        self.auth_error_style = "SignInError.TLabel" if sign_in else "Error.TLabel"
-        info_style = "SignInInfo.TLabel" if sign_in else "Info.TLabel"
-        style = info_style if message.startswith(("Password updated", "Your account was deleted")) else self.auth_error_style
-        self.login_feedback = ttk.Label(card, textvariable=self.login_error, style=style, wraplength=392 if sign_in else 440)
-        self.login_feedback.pack(anchor="w", pady=(0, 7) if sign_in else (4, 8))
+        self.login_error = tk.StringVar()
+        self.login_feedback = ttk.Label(card, textvariable=self.login_error, wraplength=350 if sign_in else 640)
         self.auth_button = ttk.Button(card, text="Sign in" if sign_in else "Create account",
-                                     style="SignIn.Primary.TButton" if sign_in else "Primary.TButton", command=self.authenticate)
-        self.auth_button.pack(fill="x")
+                                     style="AuthPrimary.TButton", cursor="hand2", command=self.authenticate)
+        self.auth_button.pack(fill="x", pady=(8, 0))
+        self.set_auth_feedback(message, info=message.startswith(("Password updated", "Your account was deleted")))
         self.action_widgets = [self.auth_button]
+        links = ttk.Frame(card, style="AuthCard.TFrame")
+        links.pack(fill="x", pady=(10 if sign_in else 7, 0))
         if sign_in:
-            if self.demo_credentials:
-                quick = ttk.Button(card, text="Quick sign in", style="QuickSignIn.TButton", command=self.quick_sign_in)
-                quick.pack(fill="x", pady=(9, 0))
-                self.action_widgets.append(quick)
-            ttk.Separator(card, orient="horizontal").pack(fill="x", pady=(18, 7))
-            links = ttk.Frame(card, style="Card.TFrame")
-            links.pack(fill="x")
-            create = ttk.Button(links, text="Create account", style="SignInLink.TButton",
-                                command=lambda: self.show_login("register"))
+            create = self.auth_link(links, "Create account", lambda: self.show_login("register"))
             create.pack(side="left")
-            forgot = ttk.Button(links, text="Forgot password?", style="SignInLink.TButton", command=self.show_password_reset)
+            forgot = self.auth_link(links, "Forgot password?", self.show_password_reset)
             forgot.pack(side="right")
+            if self.demo_credentials:
+                quick = self.auth_link(card, "Quick sign in", self.quick_sign_in)
+                quick.pack(pady=(3, 0))
+                self.action_widgets.append(quick)
             self.action_widgets.extend((create, forgot))
         else:
-            toggle = ttk.Button(card, text="Already have an account? Log in", command=self.show_login)
-            toggle.pack(fill="x", pady=(8, 0))
-            self.action_widgets.append(toggle)
+            back = self.auth_link(links, "Back to sign in", self.show_login)
+            back.pack()
+            self.action_widgets.append(back)
         self.connection_var = tk.StringVar(value=self.server_description)
-        ttk.Label(self.shell, textvariable=self.connection_var, style="Footer.TLabel").pack(side="bottom", pady=(0, 18 if sign_in else 6))
-        if not sign_in:
-            ttk.Label(self.shell, text=self.api.base_url, style="Footer.TLabel").pack(side="bottom", pady=(0, 4))
+        ttk.Label(self.shell, textvariable=self.connection_var, style="AuthFooter.TLabel").grid(row=1, column=0, pady=(0, 16))
         self.status_var = self.connection_var
         self.bind("<Return>", self.auth_return)
         (self.auth_button if sign_in and self.admin_test_account else self.login_username).focus_set()
@@ -500,14 +589,64 @@ class TaskBuddyApp(tk.Tk):
 
         self.submit(self.api.health, connected, "Checking connection...", unavailable)
 
+    def show_auth_brand(self, card: ttk.Frame) -> None:
+        brand = ttk.Frame(card, style="AuthCard.TFrame")
+        brand.pack(fill="x")
+        logo = tk.Canvas(brand, width=35, height=35, background=WHITE, highlightthickness=0)
+        logo.pack(side="left", padx=(0, 8))
+        logo.create_oval(4, 6, 34, 34, fill=AUTH_PEACH, outline="")
+        logo.create_polygon(3, 8, 13, 4, 24, 3, 31, 9, 30, 22, 24, 29, 11, 30, 5, 26,
+                            fill=AUTH_LAVENDER, outline=AUTH_PLUM, smooth=True, width=1.5)
+        logo.create_line(10, 16, 15, 21, 24, 11, fill=AUTH_PLUM, width=2.5, capstyle="round", joinstyle="round")
+        ttk.Label(brand, text="TaskBuddy", style="AuthBrand.TLabel").pack(side="left")
+        if self.admin_mode:
+            ttk.Label(brand, text="Admin test mode", style="AuthBadge.TLabel").pack(side="right")
+
     @staticmethod
-    def auth_field(parent: ttk.Frame, label: str, password: bool = False, *, sign_in: bool = False) -> ttk.Entry:
-        if not sign_in:
-            return entry_field(parent, label, password=password)
-        ttk.Label(parent, text=label, style="SignInField.TLabel").pack(anchor="w")
-        entry = ttk.Entry(parent, style="SignIn.TEntry", show="*" if password else "")
-        entry.pack(fill="x", pady=(5, 13))
-        return entry
+    def auth_link(parent: ttk.Frame, label: str, command: Callable[[], None]) -> ttk.Button:
+        return ttk.Button(parent, text=label, style="AuthLink.TButton", cursor="hand2", command=command)
+
+    @staticmethod
+    def registration_fields(card: ttk.Frame) -> dict[str, AuthField]:
+        fields = {}
+        for title, accent, definitions in (
+            ("Your account", AUTH_LAVENDER, (
+                ("username", "Username", False, "3-40 letters, numbers, or any of . _ -"),
+                ("email", "Email", False, "you@example.com (up to 254 characters)."),
+                ("password", "Password", True, "Use 8 to 128 characters."),
+                ("confirm_password", "Confirm password", True, "Enter the same password again."),
+            )),
+            ("Account recovery", AUTH_PEACH, (
+                ("security_question", "Security question", False, "Write a question in 3 to 200 characters."),
+                ("security_answer", "Security answer", True, "3-200 characters, any letter case."),
+            )),
+        ):
+            if title == "Account recovery":
+                tk.Frame(card, background=AUTH_EDGE, height=1).pack(fill="x", pady=(4, 10))
+            heading = ttk.Frame(card, style="AuthCard.TFrame")
+            heading.pack(fill="x", pady=(0, 3))
+            tk.Frame(heading, background=accent, width=5, height=15).pack(side="left", padx=(0, 8))
+            ttk.Label(heading, text=title, style="AuthSection.TLabel").pack(side="left")
+            if title == "Account recovery":
+                ttk.Label(card, text="Choose a question and answer to reset your password if you forget it.",
+                          style="AuthIntro.TLabel", wraplength=650).pack(anchor="w", pady=(0, 5))
+            group = ttk.Frame(card, style="AuthCard.TFrame")
+            group.pack(fill="x", pady=(4, 0))
+            group.columnconfigure((0, 1), weight=1, uniform="field")
+            for index, (name, label, password, rule) in enumerate(definitions):
+                fields[name] = AuthField(group, label, password=password, rule=rule)
+                row, column = divmod(index, 2)
+                fields[name].grid(row=row, column=column, sticky="new", padx=(0, 10) if column == 0 else (10, 0), pady=(0, 5))
+        fields["password"].on_edit = fields["confirm_password"].clear_error
+        return fields
+
+    def set_auth_feedback(self, message: str, *, info: bool = False) -> None:
+        self.login_error.set(message)
+        if message:
+            self.login_feedback.configure(style="AuthInfo.TLabel" if info else "AuthError.TLabel")
+            self.login_feedback.pack(before=self.auth_button, anchor="w", pady=(1, 2))
+        else:
+            self.login_feedback.pack_forget()
 
     def auth_return(self, event: tk.Event) -> str | None:
         if self.user:
@@ -522,28 +661,49 @@ class TaskBuddyApp(tk.Tk):
     def authenticate(self) -> None:
         if self.busy:
             return
-        self.login_feedback.configure(style=self.auth_error_style)
+        self.set_auth_feedback("")
         username, password = self.login_username.get().strip(), self.login_password.get()
-        if not username or not password:
-            self.login_error.set("Enter your username and password.")
-            return
         if self.auth_mode == "register":
-            if password != self.register_confirm.get():
-                self.login_error.set("The passwords do not match.")
-                return
-            email = self.register_email.get().strip()
-            question, answer = self.register_question.get().strip(), self.register_answer.get().strip()
-            if not question or not answer:
-                self.login_error.set("Enter a recovery question and its answer.")
+            for form_field in self.auth_fields.values():
+                form_field.clear_error()
+            confirm = self.auth_fields["confirm_password"]
+            if password != confirm.entry.get():
+                confirm.set_error("The passwords do not match.")
+                confirm.entry.focus_set()
                 return
             details = {
-                "username": username, "email": email, "password": password,
-                "security_question": question, "security_answer": answer,
+                "username": username, "email": self.auth_fields["email"].entry.get().strip(),
+                "password": password, "security_question": self.auth_fields["security_question"].entry.get().strip(),
+                "security_answer": self.auth_fields["security_answer"].entry.get().strip(),
             }
             action = lambda: self.api.register(details)
         else:
+            if not username or not password:
+                self.set_auth_feedback("Enter your username and password.")
+                return
             action = lambda: self.api.login(username, password)
         self.submit_auth(action)
+
+    def show_registration_errors(self, error: ApiError) -> bool:
+        errors = error.field_errors
+        if error.status_code == 409 and str(error) == "That username is already in use.":
+            errors = {"username": str(error)}
+        first = None
+        for name, form_field in self.auth_fields.items():
+            message = errors.get(name)
+            if not message:
+                continue
+            if message.startswith("String should have "):
+                message = "Use " + message.removeprefix("String should have ") + "."
+            elif name == "username" and message.startswith("String should match pattern"):
+                message = "Use letters, numbers, or any of . _ -"
+            form_field.set_error(message)
+            if first is None:
+                first = form_field.entry
+        if first is not None:
+            self.connection_var.set(self.server_description)
+            first.focus_set()
+        return first is not None
 
     def quick_sign_in(self) -> None:
         if self.busy or self.user or self.auth_mode != "login" or not self.demo_credentials:
@@ -564,24 +724,26 @@ class TaskBuddyApp(tk.Tk):
             self.status_var.set("Test password copied.")
 
     def submit_auth(self, action: Callable[[], dict], *, quick: bool = False) -> None:
-        self.login_feedback.configure(style=self.auth_error_style)
-        self.login_error.set("")
+        self.set_auth_feedback("")
 
         def authenticated(result):
             self.login_password.delete(0, "end")
             if self.auth_mode == "register":
-                self.register_confirm.delete(0, "end")
-                self.register_answer.delete(0, "end")
+                self.auth_fields["confirm_password"].entry.delete(0, "end")
+                self.auth_fields["security_answer"].entry.delete(0, "end")
             self.user = result["user"]
             self.show_tasks()
 
         def failed(error):
             if quick and isinstance(error, ApiError) and error.status_code == 401:
-                self.login_error.set("Quick sign in failed. Check the demo account settings or sign in manually.")
+                self.set_auth_feedback("Quick sign in failed. Check the demo account settings or sign in manually.")
+            elif self.auth_mode == "register" and isinstance(error, ApiError) and self.show_registration_errors(error):
+                return
             else:
-                self.login_error.set(str(error))
+                self.set_auth_feedback(str(error))
 
-        self.submit(action, authenticated, "Signing in...", failed)
+        status = "Creating account..." if self.auth_mode == "register" else "Signing in..."
+        self.submit(action, authenticated, status, failed)
 
     def show_tasks(self) -> None:
         self.reset_screen()

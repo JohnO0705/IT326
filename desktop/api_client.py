@@ -6,9 +6,11 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 
 class ApiError(Exception):
-    def __init__(self, message: str, status_code: int | None = None) -> None:
+    def __init__(self, message: str, status_code: int | None = None, *,
+                 field_errors: dict[str, str] | None = None) -> None:
         super().__init__(message)
         self.status_code: int | None = status_code
+        self.field_errors = field_errors or {}
 
 
 class ApiClient:
@@ -39,19 +41,23 @@ class ApiClient:
                 body = response.read()
                 return json.loads(body.decode("utf-8")) if body else None
         except HTTPError as error:
+            field_errors = {}
             try:
                 detail = json.loads(error.read().decode("utf-8")).get("detail", "The request could not finish.")
                 if isinstance(detail, list):
                     lines = []
-                    for item in detail[:3]:
+                    for item in detail:
                         location = item.get("loc", [])
                         field = str(location[-1]).replace("_", " ").capitalize() if location else "Details"
                         message = item.get("msg", "Check this value.").removeprefix("Value error, ")
-                        lines.append(f"{field}: {message}")
+                        if len(location) == 2 and location[0] == "body":
+                            field_errors.setdefault(str(location[1]), message)
+                        if len(lines) < 3:
+                            lines.append(f"{field}: {message}")
                     detail = "\n".join(lines)
             except (ValueError, UnicodeDecodeError, AttributeError):
                 detail = "The server could not finish the request. Please try again."
-            raise ApiError(str(detail), error.code) from None
+            raise ApiError(str(detail), error.code, field_errors=field_errors) from None
         except (URLError, TimeoutError, ConnectionError, OSError):
             raise ApiError(
                 "Could not reach the TaskBuddy server. Make sure the backend is running "
