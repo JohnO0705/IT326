@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -24,8 +25,19 @@ STATUS_OPTIONS = {"All statuses": "all", "Incomplete": "open", "Completed": "com
 VIEW_TITLES = {"active": "My tasks", "hidden": "Hidden tasks", "deleted": "Recently deleted"}
 
 
+@dataclass(frozen=True)
+class AdminTestAccount:
+    user_id: int
+    username: str
+    password: str = field(repr=False)
+
+
+def is_local_backend(api_url: str) -> bool:
+    return urlsplit(api_url).hostname in {"127.0.0.1", "localhost", "::1"}
+
+
 def local_demo_credentials(api_url: str) -> tuple[str, str] | None:
-    if urlsplit(api_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
+    if not is_local_backend(api_url):
         return None
     username = os.getenv("TASKBUDDY_DEMO_USERNAME", "").strip()
     password = os.getenv("TASKBUDDY_DEMO_PASSWORD", "")
@@ -215,6 +227,7 @@ class AccountDialog(tk.Toplevel):
 
         def saved(user):
             self.app.user = user
+            self.app.update_admin_test_credentials(user["user_id"], user["username"], new)
             self.app.account_name_var.set("Signed in as\n" + user["username"])
             self.app.dialog = None
             self.destroy()
@@ -233,9 +246,14 @@ class AccountDialog(tk.Toplevel):
             return
 
         def deleted(result):
+            account = self.app.admin_test_account
+            message = "Your account was deleted."
+            if account and account.user_id == self.account["user_id"]:
+                self.app.admin_test_account = None
+                message += " Restart TaskBuddy for a fresh test account."
             self.app.dialog = None
             self.destroy()
-            self.app.show_login(message="Your account was deleted.")
+            self.app.show_login(message=message)
 
         submit_dialog(self, lambda: self.app.api.delete_account(password), deleted, "Deleting account...")
 
@@ -309,11 +327,13 @@ class ReminderDialog(tk.Toplevel):
 
 
 class TaskBuddyApp(tk.Tk):
-    def __init__(self, api_url: str) -> None:
+    def __init__(self, api_url: str, *, admin_test_account: AdminTestAccount | None = None) -> None:
         super().__init__()
         self.api = ApiClient(api_url)
-        self.demo_credentials = local_demo_credentials(self.api.base_url)
-        self.title("TaskBuddy")
+        self.admin_mode = admin_test_account is not None and is_local_backend(self.api.base_url)
+        self.admin_test_account = admin_test_account if self.admin_mode else None
+        self.demo_credentials = None if self.admin_mode else local_demo_credentials(self.api.base_url)
+        self.title("TaskBuddy - Admin test mode" if self.admin_mode else "TaskBuddy")
         self.geometry("1240x860")
         self.minsize(1060, 740)
         self.configure(background=BACKGROUND)
@@ -412,7 +432,9 @@ class TaskBuddyApp(tk.Tk):
         if sign_in:
             ttk.Label(card, text="TaskBuddy", style="SignInBrand.TLabel").pack(anchor="w")
             ttk.Label(card, text="Sign in", style="SignInTitle.TLabel").pack(anchor="w", pady=(8, 2))
-            ttk.Label(card, text="Open your task list and reminders.", style="SignInHint.TLabel").pack(anchor="w", pady=(0, 24))
+            hint = ("Admin test mode. Test data clears when you close TaskBuddy." if self.admin_mode
+                    else "Open your task list and reminders.")
+            ttk.Label(card, text=hint, style="SignInHint.TLabel", wraplength=392).pack(anchor="w", pady=(0, 24))
         else:
             ttk.Label(card, text="TaskBuddy", style="Heading.TLabel").pack(anchor="w")
             ttk.Label(card, text="Create your account", style="Muted.TLabel").pack(anchor="w", pady=(6, 18))
@@ -422,6 +444,9 @@ class TaskBuddyApp(tk.Tk):
                       style="Muted.TLabel", wraplength=440).pack(anchor="w", pady=(0, 6))
             self.register_email = self.auth_field(card, "Email")
         self.login_password = self.auth_field(card, "Password", password=True, sign_in=sign_in)
+        if sign_in and self.admin_test_account:
+            self.login_username.insert(0, self.admin_test_account.username)
+            self.login_password.insert(0, self.admin_test_account.password)
         if mode == "register":
             ttk.Label(card, text="Use 8-128 characters.", style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
             self.register_confirm = self.auth_field(card, "Confirm password", password=True)
@@ -463,11 +488,11 @@ class TaskBuddyApp(tk.Tk):
             ttk.Label(self.shell, text=self.api.base_url, style="Footer.TLabel").pack(side="bottom", pady=(0, 4))
         self.status_var = self.connection_var
         self.bind("<Return>", self.auth_return)
-        self.login_username.focus_set()
+        (self.auth_button if sign_in and self.admin_test_account else self.login_username).focus_set()
 
         def connected(result):
             self.email_reminders_enabled = result.get("email_reminders", False)
-            self.server_description = "Saved on this computer"
+            self.server_description = "Temporary test workspace" if self.admin_mode else "Saved on this computer"
             self.connection_var.set(self.server_description)
 
         def unavailable(error):
@@ -526,6 +551,18 @@ class TaskBuddyApp(tk.Tk):
         username, password = self.demo_credentials
         self.submit_auth(lambda: self.api.login(username, password), quick=True)
 
+    def update_admin_test_credentials(self, user_id: int, username: str, password: str) -> None:
+        account = self.admin_test_account
+        if account and account.user_id == user_id:
+            self.admin_test_account = replace(account, username=username, password=password or account.password)
+
+    def copy_test_password(self) -> None:
+        account = self.admin_test_account
+        if account and self.user and self.user["user_id"] == account.user_id:
+            self.clipboard_clear()
+            self.clipboard_append(account.password)
+            self.status_var.set("Test password copied.")
+
     def submit_auth(self, action: Callable[[], dict], *, quick: bool = False) -> None:
         self.login_feedback.configure(style=self.auth_error_style)
         self.login_error.set("")
@@ -571,7 +608,11 @@ class TaskBuddyApp(tk.Tk):
         self.account_button.grid(row=7, column=0, sticky="ew", pady=(0, 8))
         self.export_button = ttk.Button(sidebar, text="Export tasks to JSON", command=self.export_tasks)
         self.export_button.grid(row=8, column=0, sticky="ew", pady=(0, 8))
-        self.logout_button.grid(row=9, column=0, sticky="ew")
+        copy_password = None
+        if self.admin_test_account and self.user["user_id"] == self.admin_test_account.user_id:
+            copy_password = ttk.Button(sidebar, text="Copy test password", command=self.copy_test_password)
+            copy_password.grid(row=9, column=0, sticky="ew", pady=(0, 8))
+        self.logout_button.grid(row=10 if copy_password else 9, column=0, sticky="ew")
 
         content = ttk.Frame(self.shell, padding=24)
         content.grid(row=0, column=1, sticky="nsew")
@@ -657,6 +698,8 @@ class TaskBuddyApp(tk.Tk):
         ttk.Label(footer, textvariable=self.status_var, style="Footer.TLabel").pack(side="left")
         ttk.Label(footer, text=self.server_description, style="Footer.TLabel").pack(side="right")
         self.action_widgets = list(self.nav_buttons.values()) + [self.logout_button, self.account_button, self.export_button, self.add_button, self.refresh_button]
+        if copy_password:
+            self.action_widgets.append(copy_password)
         self.bind("<Control-n>", lambda event: self.add_task())
         self.bind("<F5>", lambda event: self.load_tasks())
         self.update_view_controls()
@@ -1064,6 +1107,13 @@ class TaskBuddyApp(tk.Tk):
             return
         self.login_error.set("")
         details = {"username": username, "security_answer": answer, "new_password": password}
+
+        def updated(result):
+            account = self.admin_test_account
+            if account and username.casefold() == account.username.casefold():
+                self.update_admin_test_credentials(account.user_id, account.username, password)
+            self.show_login(message="Password updated. Sign in with your new password.")
+
         self.submit(lambda: self.api.reset_password(details),
-                    lambda result:self.show_login(message="Password updated. Sign in with your new password."),
+                    updated,
                     "Updating password...",lambda error:self.login_error.set(str(error)))
