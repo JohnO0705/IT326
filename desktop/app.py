@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 import queue
@@ -11,6 +11,8 @@ from tkinter import font as tkfont
 from urllib.parse import urlsplit
 
 from desktop.api_client import ApiClient, ApiError
+from desktop.checklist import ScrollPanel, TaskChecklist, checklist_icons, rounded_frame, wrap_label
+from desktop.task_dates import TASK_DATES_PATH, TaskDates
 
 BACKGROUND = "#faf3e9"
 WHITE = "#ffffff"
@@ -20,6 +22,7 @@ PLUM = "#653961"
 LAVENDER = "#ede2f5"
 PEACH = "#f7d3bd"
 PEACH_TINT = "#fbebdf"
+SUBTASK_BACKGROUND = "#f3edf7"
 EDGE = "#e8dbd6"
 FIELD = "#fdfaf8"
 FIELD_EDGE = "#cdbdca"
@@ -118,10 +121,10 @@ def readable_date(value: str | None) -> str:
 
 
 def dialog_body(dialog: tk.Toplevel, app: "TaskBuddyApp", title: str,
-                width: int, height: int) -> ttk.Frame:
+                width: int, height: int, *, details: bool = False) -> ttk.Frame:
     dialog.app = app
     dialog.title(title)
-    dialog.configure(background=BACKGROUND)
+    dialog.configure(background=WHITE if details else BACKGROUND)
     left = max(0, app.winfo_rootx() + (app.winfo_width() - width) // 2)
     top = max(0, app.winfo_rooty() + (app.winfo_height() - height) // 2)
     dialog.geometry(f"{width}x{height}+{left}+{top}")
@@ -130,11 +133,13 @@ def dialog_body(dialog: tk.Toplevel, app: "TaskBuddyApp", title: str,
     dialog.grab_set()
     dialog.protocol("WM_DELETE_WINDOW", dialog.close)
     dialog.bind("<Escape>", lambda event: dialog.close())
-    frame = ttk.Frame(dialog, padding=22)
+    frame = ttk.Frame(dialog, padding=22, style="Card.TFrame" if details else "TFrame")
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text=title, style="DialogTitle.TLabel").pack(anchor="w", pady=(0, 14))
-    dialog.error_var = tk.StringVar(dialog)
-    dialog.buttons = []
+    ttk.Label(frame, text=title.upper() if details else title,
+              style="TaskKicker.TLabel" if details else "DialogTitle.TLabel").pack(anchor="w", pady=(0, 12 if details else 14))
+    if not details:
+        dialog.error_var = tk.StringVar(dialog)
+        dialog.buttons = []
     return frame
 
 
@@ -176,6 +181,10 @@ class TaskDialog(tk.Toplevel):
         self.title_entry = entry_field(frame, "Title", item["title"] if item else "")
         self.title_var = tk.StringVar(self, value=self.title_entry.get())
         self.title_entry.configure(textvariable=self.title_var)
+        self.due_entry = None
+        if self.kind == "task":
+            self.due_entry = entry_field(frame, "Due date (YYYY-MM-DD, optional)",
+                                         app.task_dates.get(item) if item else "")
         ttk.Label(frame, text="Description").pack(anchor="w")
         self.description = tk.Text(frame, wrap="word", font=(app.ui_font, 11), height=6,
                                    relief="flat", borderwidth=0, padx=10, pady=8, background=FIELD,
@@ -217,6 +226,15 @@ class TaskDialog(tk.Toplevel):
             self.error_var.set("Use a title of 1-200 characters and a description under 10,000 characters.")
             return
         details = {"title": title, "description": description}
+        due = self.due_entry.get().strip() if self.due_entry else ""
+        if due:
+            try:
+                if date.fromisoformat(due).isoformat() != due:
+                    raise ValueError
+            except ValueError:
+                self.error_var.set("Enter a due date as YYYY-MM-DD, or leave it blank.")
+                self.due_entry.focus_set()
+                return
         if self.kind == "subtask":
             try:
                 position = self.order_var.get()
@@ -236,11 +254,96 @@ class TaskDialog(tk.Toplevel):
             action = lambda: self.app.api.create_task(title, description)
 
         def saved(result):
+            message = "Saved."
+            if self.kind == "task":
+                try:
+                    self.app.task_dates.save(result, due)
+                except (OSError, ValueError):
+                    message = "Task saved. The due date could not be saved on this computer."
+            elif not self.item:
+                self.app.checklist.expanded.add(self.parentTaskId)
             self.app.dialog = None
             self.destroy()
-            self.app.load_tasks("Saved.")
+            self.app.load_tasks(message)
 
         submit_dialog(self, action, saved, "Saving...")
+
+
+class TaskDetailsDialog(tk.Toplevel):
+    def __init__(self, app: "TaskBuddyApp", item: dict, parent: dict | None = None) -> None:
+        super().__init__(app)
+        is_task = parent is None
+        task = item if is_task else parent
+        deleted = task["is_deleted"]
+        frame = dialog_body(self, app, "Task details" if is_task else "Subtask details", 630, 510, details=True)
+        footer = ttk.Frame(frame, style="Card.TFrame")
+        footer.pack(side="bottom", fill="x", pady=(13, 0))
+        tk.Frame(frame, height=1, background=EDGE).pack(side="bottom", fill="x", pady=(10, 0))
+        content = ScrollPanel(frame, background=WHITE, body_style="Card.TFrame")
+        content.pack(fill="both", expand=True)
+        body = content.body
+
+        def text(value: str, style: str, spacing=(0, 0)) -> None:
+            label = ttk.Label(body, text=value, style=style, width=1, justify="left")
+            label.pack(fill="x", pady=spacing)
+            wrap_label(label)
+
+        text(item["title"], "TaskDetailsTitle.TLabel")
+        badges = ttk.Frame(body, style="Card.TFrame")
+        badges.pack(fill="x", pady=(9, 17))
+        if is_task:
+            ttk.Label(badges, text=app.task_dates.label(task), style="TaskDue.TLabel").pack(side="left", padx=(0, 7))
+        status = "Deleted" if deleted else "Completed" if item["is_completed"] else "In progress"
+        ttk.Label(badges, text=status, style="TaskStatus.TLabel").pack(side="left")
+        if not is_task:
+            text("Part of " + task["title"], "TaskDetailsText.TLabel", (0, 12))
+        text("Description", "TaskDetailsSection.TLabel", (0, 4))
+        text(item["description"] or "No description.", "TaskDetailsText.TLabel")
+        tk.Frame(body, height=1, background=EDGE).pack(fill="x", pady=14)
+        text("Reminder", "TaskDetailsSection.TLabel", (0, 4))
+        reminder = item.get("reminder")
+        if reminder:
+            text("Scheduled for " + readable_date(reminder["reminder_date"]), "TaskDetailsText.TLabel")
+            text("Email to " + reminder["email"], "TaskDetailsText.TLabel", (3, 0))
+            if reminder.get("sent_at"):
+                text("Sent " + readable_date(reminder["sent_at"]), "TaskDetailsText.TLabel", (3, 0))
+        else:
+            text("No reminder set.", "TaskDetailsText.TLabel")
+        if is_task:
+            date_label = ("Restore by " + readable_date(task["expires_at"]) if deleted and task.get("expires_at")
+                          else "Created " + readable_date(task["created_at"]))
+            text(date_label, "Muted.TLabel", (13, 3))
+        content.track_children(body)
+        self.bind("<Prior>", lambda event: content.page(-1))
+        self.bind("<Next>", lambda event: content.page(1))
+
+        def handoff(action: Callable[[], None]) -> Callable[[], None]:
+            def run() -> None:
+                if not app.busy:
+                    self.close()
+                    action()
+            return run
+
+        def button(label: str, action: Callable[[], None], *, left: bool = False, primary: bool = False) -> ttk.Button:
+            control = ttk.Button(footer, text=label, command=action, width=0, cursor="hand2",
+                                 style="Primary.TButton" if primary else "AuthLink.TButton")
+            control.pack(side="left" if left else "right", padx=(0, 7) if left else (7, 0))
+            return control
+
+        if not deleted:
+            if is_task:
+                button("Add subtask", handoff(lambda: app.add_subtask(task)), left=True)
+            button("Edit reminder" if reminder else "Set reminder",
+                   handoff(lambda: app.manage_reminder(item, "task" if is_task else "subtask")), left=True)
+            button("Edit task" if is_task else "Edit subtask",
+                   handoff(lambda: app.edit_task(task) if is_task else app.edit_subtask(item, task)), primary=True)
+        elif is_task:
+            button("Restore", handoff(lambda: app.restore_task(task)), primary=True)
+        button("Close", self.close).focus_set()
+
+    def close(self) -> None:
+        self.app.dialog = None
+        self.destroy()
 
 
 class AccountDialog(tk.Toplevel):
@@ -402,6 +505,7 @@ class TaskBuddyApp(tk.Tk):
         self.api = ApiClient(api_url)
         self.admin_mode = admin_test_account is not None and is_local_backend(self.api.base_url)
         self.admin_test_account = admin_test_account if self.admin_mode else None
+        self.task_dates = TaskDates(None if self.admin_mode else TASK_DATES_PATH)
         self.demo_credentials = None if self.admin_mode else local_demo_credentials(self.api.base_url)
         self.title("TaskBuddy - Admin test mode" if self.admin_mode else "TaskBuddy")
         self.geometry("1240x860")
@@ -414,8 +518,8 @@ class TaskBuddyApp(tk.Tk):
         self.closing: bool = False
         self.user: dict | None = None
         self.dialog: tk.Toplevel | None = None
-        self.tasks_by_id: dict[str, dict] = {}
-        self.subtasks_by_id: dict[str, dict] = {}
+        self.tasks_by_id: dict[int, dict] = {}
+        self.checklist: TaskChecklist | None = None
         self.view: str = "active"
         self.server_description: str = "Checking connection..."
         self.email_reminders_enabled = False
@@ -480,24 +584,65 @@ class TaskBuddyApp(tk.Tk):
         style.configure("SelectedNav.TButton", anchor="w", padding=(15, 11), background=LAVENDER, foreground=PLUM,
                         bordercolor=LAVENDER, lightcolor=LAVENDER, darkcolor=LAVENDER)
 
-        table_size = 10
-        if tkfont.Font(root=self, family=family, size=table_size).measure("May 30, 2026 12:59 PM") > 165:
-            table_size = 9
-        style.configure("Treeview", rowheight=38, background=WHITE, fieldbackground=WHITE, foreground=INK,
-                        borderwidth=0, bordercolor=EDGE, font=(family, table_size))
-        style.configure("Treeview.Heading", padding=(8, 10), font=(family, 10, "bold"),
-                        background=PEACH_TINT, foreground=PLUM, bordercolor=EDGE,
-                        lightcolor=PEACH_TINT, darkcolor=PEACH_TINT)
-        style.map("Treeview.Heading", background=[("active", PEACH)])
-        style.map("Treeview", background=[("selected", LAVENDER)], foreground=[("selected", PLUM)])
-        style.configure("TNotebook", background=BACKGROUND, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
-        style.configure("TNotebook.Tab", background=FIELD, foreground=PLUM, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
-        style.map("TNotebook.Tab", background=[("selected", LAVENDER), ("active", PEACH_TINT)])
         style.configure("TScrollbar", background=LAVENDER, troughcolor=BACKGROUND, arrowcolor=PLUM,
                         bordercolor=EDGE, lightcolor=LAVENDER, darkcolor=LAVENDER)
         style.map("TScrollbar", background=[("pressed", "#c9b0d5"), ("active", "#dfcce9")])
 
         self.configure_auth_styles(style)
+        self.configure_task_styles(style)
+
+    def configure_task_styles(self, style: ttk.Style) -> None:
+        family = self.ui_font
+        self.task_surfaces = (
+            rounded_frame(style, self, "TaskCard", WHITE, EDGE),
+            rounded_frame(style, self, "FocusedTaskCard", WHITE, PLUM),
+            rounded_frame(style, self, "SubtaskPanel", SUBTASK_BACKGROUND, SUBTASK_BACKGROUND),
+        )
+        self.task_icons = checklist_icons(self, PLUM, WHITE, "#a488a3", LAVENDER)
+        style.element_create("PlannerCheck.indicator", "image", self.task_icons["check"],
+                             ("disabled", "selected", self.task_icons["locked_done"]),
+                             ("disabled", self.task_icons["locked_check"]), ("selected", self.task_icons["done"]),
+                             ("active", self.task_icons["hover_check"]))
+        style.configure("SubtaskRow.TFrame", background=SUBTASK_BACKGROUND)
+        for name, fill, color, font in (
+            ("TaskTitle", WHITE, INK, (family, 13, "bold")),
+            ("TaskDoneTitle", WHITE, MUTED, (family, 13, "bold")),
+            ("SubtaskTitle", SUBTASK_BACKGROUND, INK, (family, 11, "bold")),
+            ("SubtaskHint", SUBTASK_BACKGROUND, MUTED, (family, 10)),
+            ("TaskKicker", WHITE, PLUM, (family, 9, "bold")),
+            ("TaskDetailsTitle", WHITE, INK, (self.planner_title_font, 24, "bold")),
+            ("TaskDetailsSection", WHITE, INK, (family, 11, "bold")),
+            ("TaskDetailsText", WHITE, MUTED, (family, 11)),
+            ("SearchHint", FIELD, MUTED, (family, 11)),
+        ):
+            style.configure(name + ".TLabel", background=fill, foreground=color, font=font)
+        style.configure("TaskDue.TLabel", background=PEACH_TINT, foreground=PLUM, padding=(7, 3), font=(family, 9, "bold"))
+        style.configure("TaskStatus.TLabel", background=LAVENDER, foreground=PLUM, padding=(7, 3), font=(family, 9, "bold"))
+        style.configure("Subtask.TSeparator", background="#ded1e6")
+
+        for name, fill in (("Task", WHITE), ("Subtask", SUBTASK_BACKGROUND)):
+            check = name + ".TCheckbutton"
+            style.layout(check, [("Checkbutton.padding", {"sticky": "nsew", "children": [
+                ("Checkbutton.focus", {"sticky": "nsew", "children": [("PlannerCheck.indicator", {"sticky": ""})]})
+            ]})])
+            style.configure(check, background=fill, focuscolor=PLUM, padding=2)
+            style.map(check, background=[("active", fill), ("disabled", fill)])
+            menu = name + "Menu.TMenubutton"
+            style.layout(menu, [("Menubutton.border", {"sticky": "nsew", "children": [
+                ("Menubutton.padding", {"sticky": "nsew", "children": [("Menubutton.label", {"sticky": "nsew"})]})
+            ]})])
+            style.configure(menu, background=fill, foreground=PLUM, padding=(5, 2), font=(family, 14, "bold"),
+                            borderwidth=0, relief="flat", bordercolor=fill, lightcolor=fill, darkcolor=fill)
+            style.map(menu, background=[("active", LAVENDER), ("focus", LAVENDER)])
+
+        style.configure("ChecklistProgress.TButton", padding=(9, 5), background=LAVENDER, foreground=PLUM,
+                        borderwidth=0, bordercolor=LAVENDER, lightcolor=LAVENDER, darkcolor=LAVENDER,
+                        font=(family, 9, "bold"))
+        style.map("ChecklistProgress.TButton", background=[("disabled", EDGE), ("active", "#dfcce9")])
+        style.configure("TaskFilter.TMenubutton", padding=(11, 8), background=WHITE, foreground=INK,
+                        arrowcolor=PLUM, borderwidth=1, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE,
+                        font=(family, 10))
+        style.map("TaskFilter.TMenubutton", background=[("active", LAVENDER), ("focus", LAVENDER)])
 
     def configure_auth_styles(self, style: ttk.Style) -> None:
         family = self.ui_font
@@ -546,6 +691,7 @@ class TaskBuddyApp(tk.Tk):
         self.dialog = None
         if self.shell:
             self.shell.destroy()
+        self.checklist = None
         self.shell = ttk.Frame(self)
         self.shell.pack(fill="both", expand=True)
         self.action_widgets = []
@@ -566,7 +712,6 @@ class TaskBuddyApp(tk.Tk):
         self.user = None
         self.api.token = None
         self.tasks_by_id = {}
-        self.subtasks_by_id = {}
         self.auth_mode = mode
         sign_in = mode == "login"
         stage, card = self.auth_panel(420, 27) if sign_in else self.auth_panel(718, 22)
@@ -792,7 +937,6 @@ class TaskBuddyApp(tk.Tk):
         self.reset_screen()
         self.view = "active"
         self.tasks_by_id = {}
-        self.subtasks_by_id = {}
         self.shell.columnconfigure(1, weight=1)
         self.shell.rowconfigure(0, weight=1)
 
@@ -822,90 +966,58 @@ class TaskBuddyApp(tk.Tk):
         content = ttk.Frame(self.shell, padding=24)
         content.grid(row=0, column=1, sticky="nsew")
         content.columnconfigure(0, weight=1)
-        content.rowconfigure(3, weight=1)
+        content.rowconfigure(2, weight=1)
         header = ttk.Frame(content)
-        header.grid(row=0, column=0, sticky="ew", pady=(2, 22))
+        header.grid(row=0, column=0, sticky="ew", pady=(2, 16))
         header.columnconfigure(0, weight=1)
         self.view_title = tk.StringVar()
-        ttk.Label(header, textvariable=self.view_title, foreground=PLUM, font=(self.ui_font, 25, "bold")).grid(
+        ttk.Label(header, textvariable=self.view_title, foreground=INK, font=(self.planner_title_font, 28, "bold")).grid(
             row=0, column=0, sticky="w")
-        self.add_button = ttk.Button(header, text="+ Add task", style="Primary.TButton", command=self.add_task)
-        self.add_button.grid(row=0, column=1, sticky="e")
+        self.add_button = ttk.Button(header, text="+ New task", style="Primary.TButton", command=self.add_task)
+        self.add_button.grid(row=0, column=2, sticky="e")
+        self.empty_button = ttk.Button(header, text="Delete all permanently", style="Peach.TButton",
+                                       command=self.empty_deleted)
+        self.empty_button.grid(row=0, column=1, padx=(0, 9))
 
         controls = ttk.Frame(content)
-        controls.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        controls.grid(row=1, column=0, sticky="ew", pady=(0, 14))
         controls.columnconfigure(0, weight=1)
         self.search_var = tk.StringVar()
         self.search_entry = ttk.Entry(controls, textvariable=self.search_var)
         self.search_entry.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        self.search_var.trace_add("write", self.queue_search)
+        self.search_hint = ttk.Label(self.search_entry, text="Search tasks", style="SearchHint.TLabel")
+        self.search_hint.bind("<Button-1>", lambda event: self.search_entry.focus_set())
+        self.search_entry.bind("<FocusIn>", lambda event: self.search_hint.place_forget())
+        self.search_entry.bind("<FocusOut>", lambda event: self.update_search_hint())
         self.search_entry.bind("<Return>", lambda event: self.load_tasks())
+        self.search_var.trace_add("write", self.queue_search)
+        self.update_search_hint()
+
         self.status_filter = tk.StringVar(value="All statuses")
-        self.status_combo = ttk.Combobox(controls, textvariable=self.status_filter, values=list(STATUS_OPTIONS), state="readonly", width=14)
-        self.status_combo.grid(row=0, column=1, padx=(0, 10))
-        self.status_combo.bind("<<ComboboxSelected>>", lambda event: self.load_tasks())
         self.sort_var = tk.StringVar(value="Newest first")
-        self.sort_combo = ttk.Combobox(controls, textvariable=self.sort_var, values=list(SORT_OPTIONS), state="readonly", width=15)
-        self.sort_combo.grid(row=0, column=2, padx=(0, 10))
-        self.sort_combo.bind("<<ComboboxSelected>>", lambda event: self.load_tasks())
-        self.refresh_button = ttk.Button(controls, text="Refresh", command=self.load_tasks)
-        self.refresh_button.grid(row=0, column=3)
-        ttk.Label(content, text="Search task titles and descriptions", style="Footer.TLabel").grid(row=2, column=0, sticky="w", pady=(0, 10))
+        self.filter_button = ttk.Menubutton(controls, text="Filter & sort", style="TaskFilter.TMenubutton", takefocus=True)
+        self.filter_button.grid(row=0, column=1, sticky="ns")
+        filters = self.planner_menu(self.filter_button)
+        for heading, options, variable in (("Status", STATUS_OPTIONS, self.status_filter),
+                                           ("Sort by", SORT_OPTIONS, self.sort_var)):
+            if filters.index("end") is not None:
+                filters.add_separator()
+            filters.add_command(label=heading, state="disabled")
+            for option in options:
+                filters.add_radiobutton(label=option, value=option, variable=variable, command=self.load_tasks)
+        filters.add_separator()
+        filters.add_command(label="Refresh tasks", accelerator="F5", command=self.load_tasks)
+        self.filter_button.configure(menu=filters)
 
-        list_card = ttk.Frame(content, style="Card.TFrame")
-        list_card.grid(row=3, column=0, sticky="nsew")
-        list_card.rowconfigure(0, weight=1)
-        list_card.columnconfigure(0, weight=1)
-        self.tree = ttk.Treeview(list_card, columns=("status", "title", "updated"), show="headings", selectmode="browse", height=8)
-        for column, label in [("status", "Status"), ("title", "Task"), ("updated", "Updated")]:
-            self.tree.heading(column, text=label, anchor="w")
-        self.tree.column("status", width=90, minwidth=80, stretch=False)
-        self.tree.column("title", width=380, minwidth=160)
-        self.tree.column("updated", width=175, minwidth=160, stretch=False)
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        scroll = ttk.Scrollbar(list_card, orient="vertical", command=self.tree.yview)
-        scroll.grid(row=0, column=1, sticky="ns")
-        self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.tag_configure("completed", foreground=MUTED)
-        self.tree.bind("<<TreeviewSelect>>", lambda event: self.selection_changed())
-        self.tree.bind("<Double-1>", lambda event: self.edit_task())
-        self.empty_label = ttk.Label(list_card, text="", style="Muted.TLabel", justify="center", anchor="center")
-
-        self.details_tabs = ttk.Notebook(content, height=210)
-        self.details_tabs.grid(row=4, column=0, sticky="ew", pady=(12, 0))
-        details = ttk.Frame(self.details_tabs, style="Card.TFrame", padding=(16, 12))
-        self.details_tabs.add(details, text="Task details")
-        details.columnconfigure(0, weight=1)
-        self.detail_title = tk.StringVar(value="Select a task to view its details")
-        self.detail_meta = tk.StringVar()
-        ttk.Label(details, textvariable=self.detail_title, style="Card.TLabel", font=(self.ui_font, 11, "bold"),
-                  wraplength=650).grid(row=0, column=0, sticky="w")
-        ttk.Label(details, textvariable=self.detail_meta, style="Muted.TLabel", wraplength=650).grid(row=1, column=0, sticky="w", pady=(4, 6))
-        self.description_text = tk.Text(details, height=3, wrap="word", font=(self.ui_font, 10),
-                                         background=WHITE, foreground=MUTED, borderwidth=0,
-                                         selectbackground=LAVENDER, selectforeground=PLUM,
-                                         highlightthickness=0, state="disabled")
-        self.description_text.grid(row=2, column=0, sticky="ew")
-        self.build_subtask_panel()
-
-        actions = ttk.Frame(content)
-        actions.grid(row=5, column=0, sticky="ew", pady=(14, 14))
-        self.edit_button = ttk.Button(actions, text="Edit", command=self.edit_task)
-        self.complete_button = ttk.Button(actions, text="Complete", command=lambda: self.toggle_task("is_completed"))
-        self.pin_button = ttk.Button(actions, text="Pin", command=lambda: self.toggle_task("is_pinned"))
-        self.hide_button = ttk.Button(actions, text="Hide", command=lambda: self.toggle_task("is_hidden"))
-        self.delete_button = ttk.Button(actions, text="Delete", command=self.delete_task)
-        self.reminder_button = ttk.Button(actions, text="Reminder", command=self.manage_reminder)
-        self.restore_button = ttk.Button(actions, text="Restore", command=self.restore_task)
-        self.empty_button = ttk.Button(actions, text="Delete all permanently", command=self.empty_deleted)
-        for button in [self.edit_button, self.complete_button, self.pin_button, self.hide_button, self.delete_button, self.reminder_button, self.restore_button, self.empty_button]:
-            button.pack(side="left", padx=(0, 8))
+        self.checklist = TaskChecklist(content, self)
+        self.checklist.grid(row=2, column=0, sticky="nsew")
         footer = ttk.Frame(content)
-        footer.grid(row=6, column=0, sticky="ew")
+        footer.grid(row=3, column=0, sticky="ew", pady=(10, 0))
         self.status_var = tk.StringVar(value="Loading tasks...")
         ttk.Label(footer, textvariable=self.status_var, style="Footer.TLabel").pack(side="left")
         ttk.Label(footer, text=self.server_description, style="Footer.TLabel").pack(side="right")
-        self.action_widgets = list(self.nav_buttons.values()) + [self.logout_button, self.account_button, self.export_button, self.add_button, self.refresh_button]
+        self.action_widgets = list(self.nav_buttons.values()) + [self.logout_button, self.account_button,
+                              self.export_button, self.add_button, self.empty_button, self.filter_button]
         if copy_password:
             self.action_widgets.append(copy_password)
         self.bind("<Control-n>", lambda event: self.add_task())
@@ -913,56 +1025,51 @@ class TaskBuddyApp(tk.Tk):
         self.update_view_controls()
         self.load_tasks()
 
+    @staticmethod
+    def planner_menu(parent: tk.Misc) -> tk.Menu:
+        return tk.Menu(parent, tearoff=False, background=WHITE, foreground=INK, activebackground=LAVENDER,
+                       activeforeground=PLUM, disabledforeground=MUTED, relief="flat", borderwidth=1)
+
+    def update_search_hint(self) -> None:
+        if not self.search_var.get() and self.focus_get() != self.search_entry:
+            self.search_hint.place(x=10, rely=0.5, anchor="w")
+        else:
+            self.search_hint.place_forget()
+
     def switch_view(self, view: str) -> None:
         if self.busy:
             return
+        if view != self.view:
+            self.tasks_by_id = {}
+            self.checklist.render([], view, "Loading tasks...")
         self.view = view
         self.update_view_controls()
         self.load_tasks()
 
     def update_view_controls(self) -> None:
-        if not self.user:
-            return
         self.view_title.set(VIEW_TITLES[self.view])
         for view, button in self.nav_buttons.items():
             button.configure(style="SelectedNav.TButton" if view == self.view else "Nav.TButton")
-        normal = [self.edit_button, self.complete_button, self.pin_button, self.hide_button, self.delete_button, self.reminder_button]
-        deleted = [self.restore_button, self.empty_button]
-        for button in normal + deleted:
-            button.pack_forget()
-        for button in deleted if self.view == "deleted" else normal:
-            button.pack(side="left", padx=(0, 8))
+        if self.view == "deleted":
+            self.empty_button.grid()
+        else:
+            self.empty_button.grid_remove()
         self.update_buttons()
 
     def update_buttons(self) -> None:
         for widget in self.action_widgets:
             widget.state(["disabled"] if self.busy else ["!disabled"])
-        if not self.user or not hasattr(self, "tree"):
+        if self.checklist is None or not self.user:
             return
-        selected = self.selected_task()
-        for button in [self.edit_button, self.complete_button, self.pin_button, self.hide_button,
-                       self.delete_button, self.reminder_button, self.restore_button]:
-            button.state(["!disabled"] if selected and not self.busy else ["disabled"])
+        self.checklist.set_busy(self.busy)
         filtered = bool(self.search_var.get().strip() or self.status_filter.get() != "All statuses")
-        can_empty = self.view == "deleted" and not self.busy and (bool(self.tasks_by_id) or filtered)
-        self.empty_button.state(["!disabled"] if can_empty else ["disabled"])
-        self.status_combo.configure(state="disabled" if self.busy else "readonly")
-        self.sort_combo.configure(state="disabled" if self.busy else "readonly")
+        if not self.busy and not self.tasks_by_id and not filtered:
+            self.empty_button.state(["disabled"])
         if self.view == "deleted":
             self.add_button.state(["disabled"])
-        if hasattr(self, "subtask_add_button"):
-            editable = bool(selected and self.view != "deleted" and not self.busy)
-            self.subtask_add_button.state(["!disabled"] if editable else ["disabled"])
-            child = self.selected_subtask()
-            for button in self.subtask_action_buttons:
-                button.state(["!disabled"] if editable and child else ["disabled"])
-            self.subtask_complete_button.configure(text="Reopen" if child and child["is_completed"] else "Complete")
-
-    def selected_task(self) -> dict | None:
-        selection = self.tree.selection()
-        return self.tasks_by_id.get(selection[0]) if selection else None
 
     def queue_search(self, *args: str) -> None:
+        self.update_search_hint()
         if self.search_timer:
             self.after_cancel(self.search_timer)
         self.search_timer = self.after(350, self.finish_search)
@@ -977,97 +1084,59 @@ class TaskBuddyApp(tk.Tk):
     def load_tasks(self, message: str = "") -> None:
         if not self.user or self.busy:
             return
-        selected = self.selected_task()
-        selected_id = str(selected["task_id"]) if selected else None
         params = {"view": self.view, "search": self.search_var.get(),
                   "sort": SORT_OPTIONS[self.sort_var.get()], "completion": STATUS_OPTIONS[self.status_filter.get()]}
 
         def loaded(tasks):
-            self.tasks_by_id = {str(task["task_id"]): task for task in tasks}
-            for item in self.tree.get_children():
-                self.tree.delete(item)
-            for task_id, task in self.tasks_by_id.items():
-                title = ("Pinned | " if task["is_pinned"] else "") + task["title"]
-                state = "Deleted" if task["is_deleted"] else "Done" if task["is_completed"] else "Open"
-                self.tree.insert("", "end", iid=task_id, values=(state, title, readable_date(task["updated_at"])), tags=("completed",) if task["is_completed"] else ())
-            if selected_id in self.tasks_by_id:
-                self.tree.selection_set(selected_id)
-                self.tree.see(selected_id)
-            if tasks:
-                self.empty_label.place_forget()
-            else:
-                filtered = bool(params["search"].strip() or params["completion"] != "all")
-                empty = "No matching tasks." if filtered else {
-                    "active": "No tasks yet.\nAdd a task to get started.",
-                    "hidden": "No hidden tasks.",
-                    "deleted": "Recently Deleted is empty.\nDeleted tasks can be restored for seven days.",
-                }[self.view]
-                self.empty_label.configure(text=empty)
-                self.empty_label.place(relx=0.5, rely=0.45, anchor="center")
+            self.tasks_by_id = {task["task_id"]: task for task in tasks}
+            filtered = bool(params["search"].strip() or params["completion"] != "all")
+            empty = "No matching tasks." if filtered else {
+                "active": "No tasks yet.\nChoose + New task to get started.",
+                "hidden": "No hidden tasks.",
+                "deleted": "Recently Deleted is empty.\nDeleted tasks can be restored for seven days.",
+            }[params["view"]]
+            self.checklist.render(tasks, params["view"], empty)
             count = f"{len(tasks)} task{'s' if len(tasks) != 1 else ''}"
             self.status_var.set(f"{message}  {count}".strip())
-            self.selection_changed()
+            self.update_buttons()
 
         self.submit(lambda: self.api.tasks(params), loaded, "Loading tasks...")
 
-    def selection_changed(self) -> None:
-        task = self.selected_task()
-        self.detail_title.set(task["title"] if task else "Select a task to view its details")
-        meta = ""
-        if task:
-            meta = "Created " + readable_date(task["created_at"])
-            if task["expires_at"]:
-                meta += "   |   Recovery ends " + readable_date(task["expires_at"])
-            if task.get("reminder"):
-                reminder = task["reminder"]
-                meta += "   |   Reminder " + ("sent " + readable_date(reminder["sent_at"]) if reminder["sent_at"] else readable_date(reminder["reminder_date"]))
-        self.detail_meta.set(meta)
-        self.description_text.configure(state="normal")
-        self.description_text.delete("1.0", "end")
-        self.description_text.insert("1.0", (task["description"] or "No description.") if task else "")
-        self.description_text.configure(state="disabled")
-        self.complete_button.configure(text="Reopen" if task and task["is_completed"] else "Complete")
-        self.pin_button.configure(text="Unpin" if task and task["is_pinned"] else "Pin")
-        self.hide_button.configure(text="Unhide" if task and task["is_hidden"] else "Hide")
-        self.reminder_button.configure(text="Edit reminder" if task and task.get("reminder") else "Set reminder")
-        self.load_subtasks()
-        self.update_buttons()
-
-    def add_task(self) -> None:
-        if not self.user or self.busy or self.view == "deleted":
+    def open_task_dialog(self, factory: Callable[[], tk.Toplevel]) -> None:
+        if not self.user or self.busy:
             return
         if self.dialog and self.dialog.winfo_exists():
             self.dialog.lift()
-            return
-        self.dialog = TaskDialog(self)
+        else:
+            self.dialog = factory()
 
-    def edit_task(self) -> None:
-        if self.busy or self.view == "deleted":
-            return
-        task = self.selected_task()
-        if task:
-            if self.dialog and self.dialog.winfo_exists():
-                self.dialog.lift()
-                return
-            self.dialog = TaskDialog(self, task)
+    def show_task_details(self, item: dict, parent: dict | None = None) -> None:
+        self.open_task_dialog(lambda: TaskDetailsDialog(self, item, parent))
 
-    def toggle_task(self, field: str) -> None:
-        task = self.selected_task()
-        if task and not self.busy:
+    def add_task(self) -> None:
+        if self.view != "deleted":
+            self.open_task_dialog(lambda: TaskDialog(self))
+
+    def edit_task(self, task: dict) -> None:
+        if not task["is_deleted"]:
+            self.open_task_dialog(lambda: TaskDialog(self, task))
+
+    def toggle_task(self, task: dict, field: str) -> None:
+        if not self.busy and not task["is_deleted"]:
             self.submit(lambda: self.api.update_task(task["task_id"], {field: not task[field]}),
                         lambda result: self.load_tasks("Task updated."), "Updating task...")
 
-    def delete_task(self) -> None:
-        task = self.selected_task()
-        if not task or self.busy:
+    def delete_task(self, task: dict) -> None:
+        if self.busy or task["is_deleted"]:
             return
         if messagebox.askyesno("Delete task", "Move this task to Recently Deleted?\nYou can restore it for seven days.", parent=self):
-            self.submit(lambda: self.api.delete_task(task["task_id"]), lambda result: self.load_tasks("Task moved to Recently Deleted."), "Deleting task...")
+            self.submit(lambda: self.api.delete_task(task["task_id"]),
+                        lambda result: self.load_tasks("Task moved to Recently Deleted."), "Deleting task...")
 
-    def restore_task(self) -> None:
-        task = self.selected_task()
-        if task and not self.busy:
-            self.submit(lambda: self.api.restore_task(task["task_id"]), lambda result: self.load_tasks("Task restored to My tasks."), "Restoring task...")
+    def restore_task(self, task: dict) -> None:
+        if not self.busy and task["is_deleted"]:
+            self.submit(lambda: self.api.restore_task(task["task_id"]),
+                        lambda result: self.load_tasks("Task restored to My tasks."), "Restoring task...")
 
     def empty_deleted(self) -> None:
         if self.busy:
@@ -1134,95 +1203,29 @@ class TaskBuddyApp(tk.Tk):
             self.after_cancel(self.search_timer)
         self.destroy()
 
-    def build_subtask_panel(self) -> None:
-        self.subtask_frame = ttk.Frame(self.details_tabs, style="Card.TFrame", padding=10)
-        self.details_tabs.add(self.subtask_frame, text="Subtasks (0)")
-        self.subtask_frame.columnconfigure(0, weight=1)
-        self.subtask_frame.rowconfigure(1, weight=1)
-        bar = ttk.Frame(self.subtask_frame, style="Card.TFrame")
-        bar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        self.subtask_add_button = ttk.Button(bar, text="+ Add subtask", command=self.add_subtask)
-        self.subtask_add_button.pack(side="left", padx=(0, 7))
-        edit = ttk.Button(bar, text="Edit", command=self.edit_subtask)
-        self.subtask_complete_button = ttk.Button(bar, text="Complete", command=self.toggle_subtask)
-        delete = ttk.Button(bar, text="Delete", command=self.delete_subtask)
-        reminder = ttk.Button(bar, text="Reminder", command=lambda: self.manage_reminder("subtask"))
-        self.subtask_action_buttons = [edit, self.subtask_complete_button, delete, reminder]
-        for button in self.subtask_action_buttons:
-            button.pack(side="left", padx=(0, 7))
-        self.subtask_tree = ttk.Treeview(self.subtask_frame, columns=("position","status","title","reminder"),
-                                        show="headings", selectmode="browse", height=3)
-        for name,label,width in [("position","Order",55),("status","Status",80),("title","Subtask",330),("reminder","Reminder",190)]:
-            self.subtask_tree.heading(name,text=label,anchor="w")
-            self.subtask_tree.column(name,width=width,minwidth=45,stretch=name=="title")
-        self.subtask_tree.grid(row=1,column=0,sticky="nsew")
-        scrollbar=ttk.Scrollbar(self.subtask_frame,orient="vertical",command=self.subtask_tree.yview)
-        scrollbar.grid(row=1,column=1,sticky="ns")
-        self.subtask_tree.configure(yscrollcommand=scrollbar.set)
-        self.subtask_tree.bind("<<TreeviewSelect>>",lambda event:self.update_buttons())
-        self.subtask_tree.bind("<Double-1>",lambda event:self.edit_subtask())
+    def add_subtask(self, task: dict) -> None:
+        if not task["is_deleted"]:
+            self.open_task_dialog(lambda: TaskDialog(self, parent_task=task))
 
-    def load_subtasks(self) -> None:
-        previous = self.subtask_tree.selection()
-        task = self.selected_task()
-        children = task.get("subtasks", []) if task else []
-        self.subtasks_by_id = {str(child["subtask_id"]):child for child in children}
-        for item in self.subtask_tree.get_children():
-            self.subtask_tree.delete(item)
-        for item_id, child in self.subtasks_by_id.items():
-            reminder=child.get("reminder")
-            date=("Sent" if reminder.get("sent_at") else readable_date(reminder["reminder_date"])) if reminder else ""
-            self.subtask_tree.insert("","end",iid=item_id,values=(
-                child["order_position"]+1,"Done" if child["is_completed"] else "Open",child["title"],date))
-        if previous and previous[0] in self.subtasks_by_id:
-            self.subtask_tree.selection_set(previous[0])
-        self.details_tabs.tab(self.subtask_frame,text=f"Subtasks ({len(children)})")
+    def edit_subtask(self, child: dict, task: dict) -> None:
+        if not task["is_deleted"]:
+            self.open_task_dialog(lambda: TaskDialog(self, child, parent_task=task))
 
-    def selected_subtask(self) -> dict | None:
-        selected = self.subtask_tree.selection()
-        return self.subtasks_by_id.get(selected[0]) if selected else None
-
-    def add_subtask(self) -> None:
-        task = self.selected_task()
-        if self.busy or self.view == "deleted" or not task:
-            return
-        if self.dialog and self.dialog.winfo_exists():
-            self.dialog.lift()
-            return
-        self.dialog=TaskDialog(self,parent_task=task)
-
-    def edit_subtask(self) -> None:
-        child = self.selected_subtask()
-        parent = self.selected_task()
-        if self.busy or self.view == "deleted" or not child:
-            return
-        if self.dialog and self.dialog.winfo_exists():
-            self.dialog.lift()
-            return
-        self.dialog=TaskDialog(self,child,parent_task=parent)
-
-    def toggle_subtask(self) -> None:
-        child = self.selected_subtask()
-        if child and not self.busy and self.view != "deleted":
+    def toggle_subtask(self, child: dict) -> None:
+        if not self.busy and self.view != "deleted":
             self.submit(lambda: self.api.update_subtask(child["subtask_id"], {"is_completed": not child["is_completed"]}),
-                        lambda result:self.load_tasks("Subtask updated."),"Updating subtask...")
+                        lambda result: self.load_tasks("Subtask updated."), "Updating subtask...")
 
-    def delete_subtask(self) -> None:
-        child = self.selected_subtask()
-        if not child or self.busy or self.view == "deleted":
+    def delete_subtask(self, child: dict) -> None:
+        if self.busy or self.view == "deleted":
             return
-        if messagebox.askyesno("Delete subtask","Permanently delete this subtask and its reminder?",parent=self):
-            self.submit(lambda:self.api.delete_subtask(child["subtask_id"]),
-                        lambda result:self.load_tasks("Subtask deleted."),"Deleting subtask...")
+        if messagebox.askyesno("Delete subtask", "Permanently delete this subtask and its reminder?", parent=self):
+            self.submit(lambda: self.api.delete_subtask(child["subtask_id"]),
+                        lambda result: self.load_tasks("Subtask deleted."), "Deleting subtask...")
 
-    def manage_reminder(self, target_type: str = "task") -> None:
-        item=self.selected_task() if target_type=="task" else self.selected_subtask()
-        if not item or self.busy or self.view=="deleted":
-            return
-        if self.dialog and self.dialog.winfo_exists():
-            self.dialog.lift()
-            return
-        self.dialog=ReminderDialog(self,item,target_type)
+    def manage_reminder(self, item: dict, target_type: str = "task") -> None:
+        if self.view != "deleted" and not item.get("is_deleted"):
+            self.open_task_dialog(lambda: ReminderDialog(self, item, target_type))
 
     def show_account_settings(self) -> None:
         if not self.user or self.busy:
@@ -1241,6 +1244,9 @@ class TaskBuddyApp(tk.Tk):
             return
 
         def saved(data):
+            for task in data["tasks"]:
+                if due := self.task_dates.get(task):
+                    task["due_date"] = due
             try:
                 with open(path,"w",encoding="utf-8") as file:
                     json.dump(data,file,ensure_ascii=False,indent=2)
