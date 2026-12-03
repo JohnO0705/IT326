@@ -1,10 +1,13 @@
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import queue
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+from tkinter import font as tkfont
+from urllib.parse import urlsplit
 
 from desktop.api_client import ApiClient, ApiError
 
@@ -19,6 +22,14 @@ SORT_OPTIONS = {"Newest first": "newest", "Oldest first": "oldest",
                 "Title A-Z": "title_asc", "Title Z-A": "title_desc"}
 STATUS_OPTIONS = {"All statuses": "all", "Incomplete": "open", "Completed": "completed"}
 VIEW_TITLES = {"active": "My tasks", "hidden": "Hidden tasks", "deleted": "Recently deleted"}
+
+
+def local_demo_credentials(api_url: str) -> tuple[str, str] | None:
+    if urlsplit(api_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
+        return None
+    username = os.getenv("TASKBUDDY_DEMO_USERNAME", "").strip()
+    password = os.getenv("TASKBUDDY_DEMO_PASSWORD", "")
+    return (username, password) if username and password else None
 
 
 def readable_date(value: str | None) -> str:
@@ -301,6 +312,7 @@ class TaskBuddyApp(tk.Tk):
     def __init__(self, api_url: str) -> None:
         super().__init__()
         self.api = ApiClient(api_url)
+        self.demo_credentials = local_demo_credentials(self.api.base_url)
         self.title("TaskBuddy")
         self.geometry("1240x860")
         self.minsize(1060, 740)
@@ -350,6 +362,28 @@ class TaskBuddyApp(tk.Tk):
         style.configure("Treeview.Heading", padding=(8, 10), font=("Segoe UI", 10, "bold"), background="#edf1f8", foreground=MUTED)
         style.map("Treeview", background=[("selected", "#dfe8ff")], foreground=[("selected", "#17317a")])
 
+        family = "Segoe UI" if "Segoe UI" in tkfont.families(self) else tkfont.nametofont("TkDefaultFont", root=self).actual("family")
+        edge = "#dce4ee"
+        style.configure("SignIn.TFrame", background=WHITE, borderwidth=1, relief="solid", bordercolor=edge,
+                        lightcolor=edge, darkcolor=edge)
+        style.configure("SignInBrand.TLabel", background=WHITE, foreground=BLUE, font=(family, 12, "bold"))
+        style.configure("SignInTitle.TLabel", background=WHITE, foreground=INK, font=(family, 26, "bold"))
+        style.configure("SignInHint.TLabel", background=WHITE, foreground=MUTED, font=(family, 10))
+        style.configure("SignInField.TLabel", background=WHITE, foreground=INK, font=(family, 10, "bold"))
+        style.configure("SignInError.TLabel", background=WHITE, foreground=ERROR, font=(family, 10))
+        style.configure("SignInInfo.TLabel", background=WHITE, foreground=BLUE, font=(family, 10))
+        style.configure("SignIn.TEntry", padding=(11, 9), font=(family, 11), foreground=INK,
+                        fieldbackground="#f8faff", bordercolor=edge, lightcolor=edge, darkcolor=edge)
+        style.map("SignIn.TEntry", fieldbackground=[("focus", WHITE)], bordercolor=[("focus", BLUE)])
+        style.configure("SignIn.Primary.TButton", padding=(14, 11), font=(family, 11, "bold"),
+                        lightcolor=BLUE, darkcolor=BLUE)
+        style.configure("QuickSignIn.TButton", padding=(14, 9), font=(family, 10, "bold"),
+                        background="#edf2ff", foreground=BLUE, bordercolor="#dce6ff",
+                        lightcolor="#dce6ff", darkcolor="#dce6ff")
+        style.map("QuickSignIn.TButton", background=[("active", "#dfe9ff")])
+        style.configure("SignInLink.TButton", padding=(6, 7), font=(family, 10), background=WHITE,
+                        foreground=BLUE, borderwidth=0, lightcolor=WHITE, darkcolor=WHITE)
+
     def reset_screen(self) -> None:
         self.generation += 1
         self.busy = False
@@ -372,17 +406,22 @@ class TaskBuddyApp(tk.Tk):
         self.tasks_by_id = {}
         self.subtasks_by_id = {}
         self.auth_mode = mode
-        card = ttk.Frame(self.shell, style="Card.TFrame", padding=28)
-        card.place(relx=0.5, rely=0.48, anchor="center", width=500)
-        ttk.Label(card, text="TaskBuddy", style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(card, text="Create your account" if mode == "register" else "Log in to your account",
-                  style="Muted.TLabel").pack(anchor="w", pady=(6, 18))
-        self.login_username = self.auth_field(card, "Username")
+        sign_in = mode == "login"
+        card = ttk.Frame(self.shell, style="SignIn.TFrame" if sign_in else "Card.TFrame", padding=32 if sign_in else 28)
+        card.place(relx=0.5, rely=0.48, anchor="center", width=460 if sign_in else 500)
+        if sign_in:
+            ttk.Label(card, text="TaskBuddy", style="SignInBrand.TLabel").pack(anchor="w")
+            ttk.Label(card, text="Sign in", style="SignInTitle.TLabel").pack(anchor="w", pady=(8, 2))
+            ttk.Label(card, text="Open your task list and reminders.", style="SignInHint.TLabel").pack(anchor="w", pady=(0, 24))
+        else:
+            ttk.Label(card, text="TaskBuddy", style="Heading.TLabel").pack(anchor="w")
+            ttk.Label(card, text="Create your account", style="Muted.TLabel").pack(anchor="w", pady=(6, 18))
+        self.login_username = self.auth_field(card, "Username", sign_in=sign_in)
         if mode == "register":
             ttk.Label(card, text="3-40 letters, numbers, periods, underscores or hyphens",
                       style="Muted.TLabel", wraplength=440).pack(anchor="w", pady=(0, 6))
             self.register_email = self.auth_field(card, "Email")
-        self.login_password = self.auth_field(card, "Password", password=True)
+        self.login_password = self.auth_field(card, "Password", password=True, sign_in=sign_in)
         if mode == "register":
             ttk.Label(card, text="Use 8-128 characters.", style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
             self.register_confirm = self.auth_field(card, "Confirm password", password=True)
@@ -391,24 +430,39 @@ class TaskBuddyApp(tk.Tk):
             ttk.Label(card, text="Choose an answer you will remember. Answers are not case sensitive.",
                       style="Muted.TLabel", wraplength=440).pack(anchor="w", pady=(0, 5))
         self.login_error = tk.StringVar(value=message)
-        style = "Info.TLabel" if message.startswith(("Password updated", "Your account was deleted")) else "Error.TLabel"
-        ttk.Label(card, textvariable=self.login_error, style=style, wraplength=440).pack(anchor="w", pady=(4, 8))
-        self.auth_button = ttk.Button(card, text="Create account" if mode == "register" else "Log in",
-                                     style="Primary.TButton", command=self.authenticate)
+        self.auth_error_style = "SignInError.TLabel" if sign_in else "Error.TLabel"
+        info_style = "SignInInfo.TLabel" if sign_in else "Info.TLabel"
+        style = info_style if message.startswith(("Password updated", "Your account was deleted")) else self.auth_error_style
+        self.login_feedback = ttk.Label(card, textvariable=self.login_error, style=style, wraplength=392 if sign_in else 440)
+        self.login_feedback.pack(anchor="w", pady=(0, 7) if sign_in else (4, 8))
+        self.auth_button = ttk.Button(card, text="Sign in" if sign_in else "Create account",
+                                     style="SignIn.Primary.TButton" if sign_in else "Primary.TButton", command=self.authenticate)
         self.auth_button.pack(fill="x")
-        toggle = ttk.Button(card, text="Already have an account? Log in" if mode == "register" else "New to TaskBuddy? Create an account",
-                            command=lambda: self.show_login("login" if mode == "register" else "register"))
-        toggle.pack(fill="x", pady=(8, 0))
-        self.action_widgets = [self.auth_button, toggle]
-        if mode == "login":
-            forgot = ttk.Button(card, text="Forgot password?", command=self.show_password_reset)
-            forgot.pack(fill="x", pady=(6, 0))
-            self.action_widgets.append(forgot)
+        self.action_widgets = [self.auth_button]
+        if sign_in:
+            if self.demo_credentials:
+                quick = ttk.Button(card, text="Quick sign in", style="QuickSignIn.TButton", command=self.quick_sign_in)
+                quick.pack(fill="x", pady=(9, 0))
+                self.action_widgets.append(quick)
+            ttk.Separator(card, orient="horizontal").pack(fill="x", pady=(18, 7))
+            links = ttk.Frame(card, style="Card.TFrame")
+            links.pack(fill="x")
+            create = ttk.Button(links, text="Create account", style="SignInLink.TButton",
+                                command=lambda: self.show_login("register"))
+            create.pack(side="left")
+            forgot = ttk.Button(links, text="Forgot password?", style="SignInLink.TButton", command=self.show_password_reset)
+            forgot.pack(side="right")
+            self.action_widgets.extend((create, forgot))
+        else:
+            toggle = ttk.Button(card, text="Already have an account? Log in", command=self.show_login)
+            toggle.pack(fill="x", pady=(8, 0))
+            self.action_widgets.append(toggle)
         self.connection_var = tk.StringVar(value=self.server_description)
-        ttk.Label(self.shell, textvariable=self.connection_var, style="Footer.TLabel").pack(side="bottom", pady=(0, 6))
-        ttk.Label(self.shell, text=self.api.base_url, style="Footer.TLabel").pack(side="bottom", pady=(0, 4))
+        ttk.Label(self.shell, textvariable=self.connection_var, style="Footer.TLabel").pack(side="bottom", pady=(0, 18 if sign_in else 6))
+        if not sign_in:
+            ttk.Label(self.shell, text=self.api.base_url, style="Footer.TLabel").pack(side="bottom", pady=(0, 4))
         self.status_var = self.connection_var
-        self.bind("<Return>", lambda event: self.authenticate() if not self.user else None)
+        self.bind("<Return>", self.auth_return)
         self.login_username.focus_set()
 
         def connected(result):
@@ -422,12 +476,28 @@ class TaskBuddyApp(tk.Tk):
         self.submit(self.api.health, connected, "Checking connection...", unavailable)
 
     @staticmethod
-    def auth_field(parent: ttk.Frame, label: str, password: bool = False) -> ttk.Entry:
-        return entry_field(parent, label, password=password)
+    def auth_field(parent: ttk.Frame, label: str, password: bool = False, *, sign_in: bool = False) -> ttk.Entry:
+        if not sign_in:
+            return entry_field(parent, label, password=password)
+        ttk.Label(parent, text=label, style="SignInField.TLabel").pack(anchor="w")
+        entry = ttk.Entry(parent, style="SignIn.TEntry", show="*" if password else "")
+        entry.pack(fill="x", pady=(5, 13))
+        return entry
+
+    def auth_return(self, event: tk.Event) -> str | None:
+        if self.user:
+            return None
+        if isinstance(event.widget, ttk.Button):
+            if event.widget.winfo_exists():
+                event.widget.invoke()
+        else:
+            self.authenticate()
+        return "break"
 
     def authenticate(self) -> None:
         if self.busy:
             return
+        self.login_feedback.configure(style=self.auth_error_style)
         username, password = self.login_username.get().strip(), self.login_password.get()
         if not username or not password:
             self.login_error.set("Enter your username and password.")
@@ -448,6 +518,16 @@ class TaskBuddyApp(tk.Tk):
             action = lambda: self.api.register(details)
         else:
             action = lambda: self.api.login(username, password)
+        self.submit_auth(action)
+
+    def quick_sign_in(self) -> None:
+        if self.busy or self.user or self.auth_mode != "login" or not self.demo_credentials:
+            return
+        username, password = self.demo_credentials
+        self.submit_auth(lambda: self.api.login(username, password), quick=True)
+
+    def submit_auth(self, action: Callable[[], dict], *, quick: bool = False) -> None:
+        self.login_feedback.configure(style=self.auth_error_style)
         self.login_error.set("")
 
         def authenticated(result):
@@ -458,7 +538,13 @@ class TaskBuddyApp(tk.Tk):
             self.user = result["user"]
             self.show_tasks()
 
-        self.submit(action, authenticated, "Signing in...")
+        def failed(error):
+            if quick and isinstance(error, ApiError) and error.status_code == 401:
+                self.login_error.set("Quick sign in failed. Check the demo account settings or sign in manually.")
+            else:
+                self.login_error.set(str(error))
+
+        self.submit(action, authenticated, "Signing in...", failed)
 
     def show_tasks(self) -> None:
         self.reset_screen()
