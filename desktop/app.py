@@ -12,20 +12,18 @@ from urllib.parse import urlsplit
 
 from desktop.api_client import ApiClient, ApiError
 
-BACKGROUND = "#f3f5fa"
+BACKGROUND = "#faf3e9"
 WHITE = "#ffffff"
-INK = "#1e293b"
-MUTED = "#64748b"
-BLUE = "#315cda"
+INK = "#322735"
+MUTED = "#695a6c"
+PLUM = "#653961"
+LAVENDER = "#ede2f5"
+PEACH = "#f7d3bd"
+PEACH_TINT = "#fbebdf"
+EDGE = "#e8dbd6"
+FIELD = "#fdfaf8"
+FIELD_EDGE = "#cdbdca"
 ERROR = "#b42318"
-
-AUTH_CREAM = "#faf3e9"
-AUTH_INK = "#322735"
-AUTH_MUTED = "#695a6c"
-AUTH_PLUM = "#653961"
-AUTH_LAVENDER = "#ede2f5"
-AUTH_PEACH = "#f7d3bd"
-AUTH_EDGE = "#e8dbd6"
 
 SORT_OPTIONS = {"Newest first": "newest", "Oldest first": "oldest",
                 "Title A-Z": "title_asc", "Title Z-A": "title_desc"}
@@ -78,22 +76,22 @@ class AuthField(ttk.Frame):
 
 
 def planner_illustration(parent: ttk.Frame, title_font: str) -> tk.Canvas:
-    art = tk.Canvas(parent, width=236, height=246, background=AUTH_CREAM, highlightthickness=0)
-    art.create_oval(10, 34, 221, 230, fill=AUTH_LAVENDER, outline="")
-    art.create_polygon(64, 48, 203, 65, 186, 216, 48, 198, fill=AUTH_PEACH, outline="")
+    art = tk.Canvas(parent, width=236, height=246, background=BACKGROUND, highlightthickness=0)
+    art.create_oval(10, 34, 221, 230, fill=LAVENDER, outline="")
+    art.create_polygon(64, 48, 203, 65, 186, 216, 48, 198, fill=PEACH, outline="")
     art.create_polygon(47, 57, 176, 44, 190, 199, 59, 212, fill="#d7c0df", outline="")
-    art.create_polygon(40, 50, 169, 38, 183, 193, 52, 205, fill=WHITE, outline=AUTH_PLUM, width=1.5)
-    art.create_polygon(80, 37, 129, 33, 131, 55, 82, 59, fill=AUTH_PEACH, outline="")
-    art.create_text(65, 76, text="Today", anchor="w", font=(title_font, 18, "bold"), fill=AUTH_INK)
+    art.create_polygon(40, 50, 169, 38, 183, 193, 52, 205, fill=WHITE, outline=PLUM, width=1.5)
+    art.create_polygon(80, 37, 129, 33, 131, 55, 82, 59, fill=PEACH, outline="")
+    art.create_text(65, 76, text="Today", anchor="w", font=(title_font, 18, "bold"), fill=INK)
     for n, y in enumerate((105, 133, 161)):
-        box_fill = AUTH_LAVENDER if n < 2 else WHITE
+        box_fill = LAVENDER if n < 2 else WHITE
         art.create_rectangle(67, y, 80, y + 13, fill=box_fill, outline="#8b638e")
         if n < 2:
-            art.create_line(70, y + 6, 73, y + 9, 79, y + 2, fill=AUTH_PLUM, width=2,
+            art.create_line(70, y + 6, 73, y + 9, 79, y + 2, fill=PLUM, width=2,
                             capstyle="round", joinstyle="round")
         art.create_line(91, y + 6, 147 - (n % 2) * 15, y + 6, fill="#cdb7d5", width=3, capstyle="round")
-    art.create_oval(169, 158, 216, 205, fill=AUTH_PEACH, outline=AUTH_PLUM, width=1.5)
-    art.create_line(181, 181, 190, 190, 204, 173, fill=AUTH_PLUM, width=3, capstyle="round", joinstyle="round")
+    art.create_oval(169, 158, 216, 205, fill=PEACH, outline=PLUM, width=1.5)
+    art.create_line(181, 181, 190, 190, 204, 173, fill=PLUM, width=3, capstyle="round", joinstyle="round")
     art.create_polygon(204, 37, 208, 47, 218, 50, 208, 53, 204, 63, 201, 53, 191, 50, 201, 47,
                        fill="#a776a9", outline="")
     art.create_oval(20, 180, 28, 188, fill="#e5a990", outline="")
@@ -123,7 +121,7 @@ def dialog_body(dialog: tk.Toplevel, app: "TaskBuddyApp", title: str,
                 width: int, height: int) -> ttk.Frame:
     dialog.app = app
     dialog.title(title)
-    dialog.configure(background=WHITE)
+    dialog.configure(background=BACKGROUND)
     left = max(0, app.winfo_rootx() + (app.winfo_width() - width) // 2)
     top = max(0, app.winfo_rooty() + (app.winfo_height() - height) // 2)
     dialog.geometry(f"{width}x{height}+{left}+{top}")
@@ -132,9 +130,9 @@ def dialog_body(dialog: tk.Toplevel, app: "TaskBuddyApp", title: str,
     dialog.grab_set()
     dialog.protocol("WM_DELETE_WINDOW", dialog.close)
     dialog.bind("<Escape>", lambda event: dialog.close())
-    frame = ttk.Frame(dialog, style="Card.TFrame", padding=22)
+    frame = ttk.Frame(dialog, padding=22)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text=title, style="Section.TLabel").pack(anchor="w", pady=(0, 14))
+    ttk.Label(frame, text=title, style="DialogTitle.TLabel").pack(anchor="w", pady=(0, 14))
     dialog.error_var = tk.StringVar(dialog)
     dialog.buttons = []
     return frame
@@ -142,7 +140,7 @@ def dialog_body(dialog: tk.Toplevel, app: "TaskBuddyApp", title: str,
 
 def entry_field(parent: ttk.Frame, label: str, value: str = "",
                 password: bool = False) -> ttk.Entry:
-    ttk.Label(parent, text=label, style="Card.TLabel").pack(anchor="w")
+    ttk.Label(parent, text=label).pack(anchor="w")
     entry = ttk.Entry(parent, show="*" if password else "")
     entry.pack(fill="x", pady=(4, 9))
     entry.insert(0, value)
@@ -178,23 +176,26 @@ class TaskDialog(tk.Toplevel):
         self.title_entry = entry_field(frame, "Title", item["title"] if item else "")
         self.title_var = tk.StringVar(self, value=self.title_entry.get())
         self.title_entry.configure(textvariable=self.title_var)
-        ttk.Label(frame, text="Description", style="Card.TLabel").pack(anchor="w")
-        self.description = tk.Text(frame, wrap="word", font=("Segoe UI", 11), height=6,
-                                   relief="solid", borderwidth=1, padx=10, pady=8)
+        ttk.Label(frame, text="Description").pack(anchor="w")
+        self.description = tk.Text(frame, wrap="word", font=(app.ui_font, 11), height=6,
+                                   relief="flat", borderwidth=0, padx=10, pady=8, background=FIELD,
+                                   foreground=INK, insertbackground=INK, selectbackground=LAVENDER,
+                                   selectforeground=PLUM, highlightthickness=1,
+                                   highlightbackground=FIELD_EDGE, highlightcolor=PLUM)
         self.description.pack(fill="both", expand=True, pady=(5, 10))
         if item:
             self.description.insert("1.0", item.get("description", ""))
         self.order_var = tk.IntVar(self, value=(item["order_position"] + 1) if item and parent_task else
                                   len(parent_task.get("subtasks", [])) + 1 if parent_task else 1)
         if parent_task:
-            row = ttk.Frame(frame, style="Card.TFrame")
+            row = ttk.Frame(frame)
             row.pack(fill="x", pady=(0, 10))
-            ttk.Label(row, text="Position", style="Card.TLabel").pack(side="left")
+            ttk.Label(row, text="Position").pack(side="left")
             ttk.Spinbox(row, from_=1, to=10001, textvariable=self.order_var, width=7).pack(side="left", padx=10)
         ttk.Label(frame, textvariable=self.error_var, style="Error.TLabel", wraplength=565).pack(anchor="w", pady=(0, 8))
-        buttons = ttk.Frame(frame, style="Card.TFrame")
+        buttons = ttk.Frame(frame)
         buttons.pack(anchor="e")
-        self.cancel_button = ttk.Button(buttons, text="Cancel", command=self.close)
+        self.cancel_button = ttk.Button(buttons, text="Cancel", style="Soft.TButton", command=self.close)
         self.cancel_button.pack(side="left", padx=(0, 8))
         self.save_button = ttk.Button(buttons, text="Save", style="Primary.TButton", command=self.save)
         self.save_button.pack(side="left")
@@ -253,15 +254,15 @@ class AccountDialog(tk.Toplevel):
         self.new_password = entry_field(frame, "New password (optional)", password=True)
         self.confirm_password = entry_field(frame, "Confirm new password", password=True)
         ttk.Label(frame, text="Leave the recovery fields blank to keep your current question.",
-                  style="Muted.TLabel", wraplength=565).pack(anchor="w", pady=(2, 8))
+                  style="DialogHint.TLabel", wraplength=565).pack(anchor="w", pady=(2, 8))
         self.question = entry_field(frame, "Recovery question (optional)")
         self.answer = entry_field(frame, "Recovery answer (optional)", password=True)
         ttk.Label(frame, textvariable=self.error_var, style="Error.TLabel", wraplength=565).pack(anchor="w", pady=(2, 8))
-        row = ttk.Frame(frame, style="Card.TFrame")
+        row = ttk.Frame(frame)
         row.pack(fill="x", side="bottom")
-        delete = ttk.Button(row, text="Delete account", command=self.delete_account)
+        delete = ttk.Button(row, text="Delete account", style="Peach.TButton", command=self.delete_account)
         delete.pack(side="left")
-        cancel = ttk.Button(row, text="Cancel", command=self.close)
+        cancel = ttk.Button(row, text="Cancel", style="Soft.TButton", command=self.close)
         cancel.pack(side="right", padx=(8, 0))
         save = ttk.Button(row, text="Save changes", style="Primary.TButton", command=self.save)
         save.pack(side="right")
@@ -334,7 +335,7 @@ class ReminderDialog(tk.Toplevel):
         self.itemType: str = item_type
         self.reminder: dict | None = item.get("reminder")
         frame = dialog_body(self, app, "Edit reminder" if self.reminder else "Set reminder", 620, 490)
-        ttk.Label(frame, text=item["title"], style="Card.TLabel", wraplength=565).pack(anchor="w", pady=(0, 12))
+        ttk.Label(frame, text=item["title"], wraplength=565).pack(anchor="w", pady=(0, 12))
         date = datetime.fromisoformat(self.reminder["reminder_date"].replace("Z", "+00:00")).astimezone() if self.reminder else datetime.now().astimezone() + timedelta(hours=1)
         self.date_entry = entry_field(frame, "Local date and time (YYYY-MM-DD HH:MM)", date.strftime("%Y-%m-%d %H:%M"))
         self.email_entry = entry_field(frame, "Send reminder to", self.reminder["email"] if self.reminder else app.user["email"])
@@ -343,15 +344,15 @@ class ReminderDialog(tk.Toplevel):
             text = "Reminders are saved in TaskBuddy. To send them by email, follow the email setup in the README."
         if self.reminder and self.reminder.get("sent_at"):
             text += "\nLast sent: " + readable_date(self.reminder["sent_at"]) + ". Choose a new time to send it again."
-        ttk.Label(frame, text=text, style="Muted.TLabel", wraplength=565).pack(anchor="w", pady=(6, 12))
+        ttk.Label(frame, text=text, style="DialogHint.TLabel", wraplength=565).pack(anchor="w", pady=(6, 12))
         ttk.Label(frame, textvariable=self.error_var, style="Error.TLabel", wraplength=565).pack(anchor="w", pady=(0, 8))
-        row = ttk.Frame(frame, style="Card.TFrame")
+        row = ttk.Frame(frame)
         row.pack(fill="x", side="bottom")
         if self.reminder:
-            delete = ttk.Button(row, text="Delete reminder", command=self.delete_reminder)
+            delete = ttk.Button(row, text="Delete reminder", style="Peach.TButton", command=self.delete_reminder)
             delete.pack(side="left")
             self.buttons.append(delete)
-        cancel = ttk.Button(row, text="Cancel", command=self.close)
+        cancel = ttk.Button(row, text="Cancel", style="Soft.TButton", command=self.close)
         cancel.pack(side="right", padx=(8, 0))
         save = ttk.Button(row, text="Save reminder", style="Primary.TButton", command=self.save)
         save.pack(side="right")
@@ -428,73 +429,111 @@ class TaskBuddyApp(tk.Tk):
     def configure_styles(self) -> None:
         style = ttk.Style(self)
         style.theme_use("clam")
+        families = set(tkfont.families(self))
+        default = tkfont.nametofont("TkDefaultFont", root=self).actual("family")
+        family = "Segoe UI" if "Segoe UI" in families else default
+        self.ui_font = family
+        self.planner_title_font = next((face for face in ("Georgia", "Liberation Serif") if face in families), family)
         style.configure("TFrame", background=BACKGROUND)
         style.configure("Card.TFrame", background=WHITE)
-        style.configure("TLabel", background=BACKGROUND, foreground=INK, font=("Segoe UI", 11))
+        style.configure("TLabel", background=BACKGROUND, foreground=INK, font=(family, 11))
         style.configure("Card.TLabel", background=WHITE, foreground=INK)
-        style.configure("Muted.TLabel", background=WHITE, foreground=MUTED, font=("Segoe UI", 10))
-        style.configure("Footer.TLabel", background=BACKGROUND, foreground=MUTED, font=("Segoe UI", 9))
-        style.configure("Heading.TLabel", background=WHITE, foreground=INK, font=("Segoe UI", 25, "bold"))
-        style.configure("Section.TLabel", background=WHITE, foreground=INK, font=("Segoe UI", 17, "bold"))
-        style.configure("Info.TLabel", background=WHITE, foreground=BLUE, font=("Segoe UI", 10))
-        style.configure("Error.TLabel", background=WHITE, foreground=ERROR, font=("Segoe UI", 10))
-        style.configure("TEntry", padding=8, font=("Segoe UI", 11))
-        style.configure("TCombobox", padding=6, font=("Segoe UI", 10))
-        style.configure("TButton", padding=(12, 8), font=("Segoe UI", 10), background=WHITE, foreground=INK)
-        style.map("TButton", background=[("active", "#e9edf7")], foreground=[("disabled", "#94a3b8")])
-        style.configure("Primary.TButton", background=BLUE, foreground=WHITE, borderwidth=0)
-        style.map("Primary.TButton", background=[("disabled", "#9aace8"), ("active", "#2348b5")], foreground=[("disabled", WHITE)])
+        style.configure("Muted.TLabel", background=WHITE, foreground=MUTED, font=(family, 10))
+        style.configure("Footer.TLabel", background=BACKGROUND, foreground=MUTED, font=(family, 9))
+        style.configure("Section.TLabel", background=WHITE, foreground=PLUM, font=(family, 17, "bold"))
+        style.configure("DialogTitle.TLabel", background=BACKGROUND, foreground=PLUM, font=(family, 17, "bold"))
+        style.configure("DialogHint.TLabel", background=BACKGROUND, foreground=MUTED, font=(family, 10))
+        style.configure("Error.TLabel", background=BACKGROUND, foreground=ERROR, font=(family, 10))
+
+        field_colors = dict(fieldbackground=FIELD, foreground=INK, insertcolor=INK,
+                            bordercolor=FIELD_EDGE, lightcolor=FIELD_EDGE, darkcolor=FIELD_EDGE,
+                            selectbackground=LAVENDER, selectforeground=PLUM)
+        style.configure("TEntry", padding=8, font=(family, 11), **field_colors)
+        style.configure("TCombobox", padding=6, font=(family, 10), background=FIELD,
+                        arrowcolor=PLUM, **field_colors)
+        style.configure("TSpinbox", background=FIELD, arrowcolor=PLUM, **field_colors)
+        focus_border = [("focus", PLUM)]
+        for name in ("TEntry", "TCombobox", "TSpinbox"):
+            style.map(name, bordercolor=focus_border, lightcolor=focus_border, darkcolor=focus_border,
+                      fieldbackground=[("disabled", BACKGROUND), ("focus", WHITE), ("readonly", FIELD)])
+        for option, color in (("background", WHITE), ("foreground", INK), ("selectBackground", LAVENDER),
+                              ("selectForeground", PLUM)):
+            self.option_add(f"*TCombobox*Listbox.{option}", color)
+
+        style.configure("TButton", padding=(12, 8), font=(family, 10), background=WHITE, foreground=INK,
+                        bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE, relief="flat")
+        style.map("TButton", background=[("disabled", BACKGROUND), ("pressed", "#dfcce9"), ("active", LAVENDER)],
+                  foreground=[("disabled", MUTED)])
+        plum_states = [("disabled", "#8e6c8b"), ("pressed", "#482744"), ("active", "#754570")]
+        for name in ("Primary.TButton", "AuthPrimary.TButton"):
+            style.configure(name, background=PLUM, foreground=WHITE, borderwidth=0,
+                            bordercolor=PLUM, lightcolor=PLUM, darkcolor=PLUM)
+            style.map(name, background=plum_states, foreground=[("disabled", WHITE)],
+                      bordercolor=plum_states, lightcolor=plum_states, darkcolor=plum_states)
+        style.configure("Soft.TButton", background=LAVENDER, foreground=PLUM,
+                        bordercolor=LAVENDER, lightcolor=LAVENDER, darkcolor=LAVENDER)
+        style.map("Soft.TButton", background=[("disabled", BACKGROUND), ("active", "#dfcce9")])
+        style.configure("Peach.TButton", background=PEACH_TINT, foreground=PLUM,
+                        bordercolor=PEACH_TINT, lightcolor=PEACH_TINT, darkcolor=PEACH_TINT)
+        style.map("Peach.TButton", background=[("disabled", BACKGROUND), ("active", PEACH)])
         style.configure("Nav.TButton", anchor="w", borderwidth=0, padding=(15, 11), background=WHITE)
-        style.configure("SelectedNav.TButton", anchor="w", padding=(15, 11), background="#eaf0ff", foreground=BLUE)
+        style.configure("SelectedNav.TButton", anchor="w", padding=(15, 11), background=LAVENDER, foreground=PLUM,
+                        bordercolor=LAVENDER, lightcolor=LAVENDER, darkcolor=LAVENDER)
+
+        table_size = 10
+        if tkfont.Font(root=self, family=family, size=table_size).measure("May 30, 2026 12:59 PM") > 165:
+            table_size = 9
         style.configure("Treeview", rowheight=38, background=WHITE, fieldbackground=WHITE, foreground=INK,
-                        borderwidth=0, font=("Segoe UI", 10))
-        style.configure("Treeview.Heading", padding=(8, 10), font=("Segoe UI", 10, "bold"), background="#edf1f8", foreground=MUTED)
-        style.map("Treeview", background=[("selected", "#dfe8ff")], foreground=[("selected", "#17317a")])
+                        borderwidth=0, bordercolor=EDGE, font=(family, table_size))
+        style.configure("Treeview.Heading", padding=(8, 10), font=(family, 10, "bold"),
+                        background=PEACH_TINT, foreground=PLUM, bordercolor=EDGE,
+                        lightcolor=PEACH_TINT, darkcolor=PEACH_TINT)
+        style.map("Treeview.Heading", background=[("active", PEACH)])
+        style.map("Treeview", background=[("selected", LAVENDER)], foreground=[("selected", PLUM)])
+        style.configure("TNotebook", background=BACKGROUND, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
+        style.configure("TNotebook.Tab", background=FIELD, foreground=PLUM, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
+        style.map("TNotebook.Tab", background=[("selected", LAVENDER), ("active", PEACH_TINT)])
+        style.configure("TScrollbar", background=LAVENDER, troughcolor=BACKGROUND, arrowcolor=PLUM,
+                        bordercolor=EDGE, lightcolor=LAVENDER, darkcolor=LAVENDER)
+        style.map("TScrollbar", background=[("pressed", "#c9b0d5"), ("active", "#dfcce9")])
 
         self.configure_auth_styles(style)
 
     def configure_auth_styles(self, style: ttk.Style) -> None:
-        families = set(tkfont.families(self))
-        default = tkfont.nametofont("TkDefaultFont", root=self).actual("family")
-        family = "Segoe UI" if "Segoe UI" in families else default
-        self.planner_title_font = next((face for face in ("Georgia", "Liberation Serif") if face in families), family)
-        style.configure("AuthBackdrop.TFrame", background=AUTH_CREAM)
+        family = self.ui_font
+        style.configure("AuthBackdrop.TFrame", background=BACKGROUND)
         style.configure("AuthCard.TFrame", background=WHITE)
         style.configure("AuthPanel.TFrame", background=WHITE, borderwidth=1, relief="solid",
-                        bordercolor=AUTH_EDGE, lightcolor=AUTH_EDGE, darkcolor=AUTH_EDGE)
+                        bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
         for name, color, font in (
-            ("Brand", AUTH_PLUM, (family, 12, "bold")),
-            ("Title", AUTH_INK, (self.planner_title_font, 31, "bold")),
-            ("Section", AUTH_INK, (family, 12, "bold")),
-            ("Intro", AUTH_MUTED, (family, 11)),
-            ("Field", AUTH_INK, (family, 10, "bold")),
-            ("Hint", AUTH_MUTED, (family, 9)),
+            ("Brand", PLUM, (family, 12, "bold")),
+            ("Title", INK, (self.planner_title_font, 31, "bold")),
+            ("Section", INK, (family, 12, "bold")),
+            ("Intro", MUTED, (family, 11)),
+            ("Field", INK, (family, 10, "bold")),
+            ("Hint", MUTED, (family, 9)),
             ("Error", ERROR, (family, 9)),
-            ("Info", AUTH_PLUM, (family, 10)),
+            ("Info", PLUM, (family, 10)),
         ):
             style.configure(f"Auth{name}.TLabel", background=WHITE, foreground=color, font=font)
-        style.configure("AuthBadge.TLabel", background=AUTH_LAVENDER, foreground=AUTH_PLUM,
+        style.configure("AuthBadge.TLabel", background=LAVENDER, foreground=PLUM,
                         padding=(9, 4), font=(family, 9, "bold"))
-        style.configure("AuthFooter.TLabel", background=AUTH_CREAM, foreground=AUTH_MUTED, font=(family, 9))
+        style.configure("RecoveryQuestion.TLabel", background=LAVENDER, foreground=INK,
+                        padding=(10, 5), font=(family, 10))
+        style.configure("AuthFooter.TLabel", background=BACKGROUND, foreground=MUTED, font=(family, 9))
 
-        edge = "#cdbdca"
-        style.configure("Auth.TEntry", padding=(10, 7), font=(family, 11), foreground=AUTH_INK,
-                        fieldbackground="#fdfaf8", bordercolor=edge, lightcolor=edge, darkcolor=edge,
-                        selectbackground=AUTH_LAVENDER, selectforeground=AUTH_INK, insertcolor=AUTH_INK)
-        border_states = [("invalid", ERROR), ("focus", AUTH_PLUM)]
+        style.configure("Auth.TEntry", padding=(10, 7), font=(family, 11), foreground=INK,
+                        selectforeground=INK)
+        border_states = [("invalid", ERROR), ("focus", PLUM)]
         style.map("Auth.TEntry", fieldbackground=[("focus", WHITE)], bordercolor=border_states,
                   lightcolor=border_states, darkcolor=border_states)
 
-        style.configure("AuthPrimary.TButton", padding=(14, 10), font=(family, 11, "bold"),
-                        background=AUTH_PLUM, foreground=WHITE, borderwidth=0, relief="flat")
-        plum_states = [("disabled", "#8e6c8b"), ("pressed", "#482744"), ("active", "#754570")]
-        style.map("AuthPrimary.TButton", background=plum_states, foreground=[("disabled", WHITE)],
-                  bordercolor=plum_states, lightcolor=plum_states, darkcolor=plum_states)
+        style.configure("AuthPrimary.TButton", padding=(14, 10), font=(family, 11, "bold"))
         style.configure("AuthLink.TButton", padding=(6, 6), font=(family, 10), background=WHITE,
-                        foreground=AUTH_PLUM, borderwidth=0, relief="flat", bordercolor=WHITE,
+                        foreground=PLUM, borderwidth=0, relief="flat", bordercolor=WHITE,
                         lightcolor=WHITE, darkcolor=WHITE)
-        style.map("AuthLink.TButton", background=[("active", AUTH_LAVENDER)],
-                  foreground=[("disabled", AUTH_MUTED)])
+        style.map("AuthLink.TButton", background=[("active", LAVENDER)],
+                  foreground=[("disabled", MUTED)])
 
     def reset_screen(self) -> None:
         self.generation += 1
@@ -511,6 +550,17 @@ class TaskBuddyApp(tk.Tk):
         self.shell.pack(fill="both", expand=True)
         self.action_widgets = []
 
+    def auth_panel(self, width: int, vertical_padding: int) -> tuple[ttk.Frame, ttk.Frame]:
+        self.shell.configure(style="AuthBackdrop.TFrame")
+        self.shell.columnconfigure(0, weight=1)
+        self.shell.rowconfigure(0, weight=1)
+        stage = ttk.Frame(self.shell, style="AuthBackdrop.TFrame")
+        stage.grid(row=0, column=0, padx=20, pady=(18, 4))
+        stage.columnconfigure(0, minsize=width)
+        card = ttk.Frame(stage, style="AuthPanel.TFrame", padding=(32, vertical_padding))
+        card.grid(row=0, column=0, sticky="ew")
+        return stage, card
+
     def show_login(self, mode: str = "login", message: str = "") -> None:
         self.reset_screen()
         self.user = None
@@ -519,14 +569,7 @@ class TaskBuddyApp(tk.Tk):
         self.subtasks_by_id = {}
         self.auth_mode = mode
         sign_in = mode == "login"
-        self.shell.configure(style="AuthBackdrop.TFrame")
-        self.shell.columnconfigure(0, weight=1)
-        self.shell.rowconfigure(0, weight=1)
-        stage = ttk.Frame(self.shell, style="AuthBackdrop.TFrame")
-        stage.grid(row=0, column=0, padx=20, pady=(18, 4))
-        stage.columnconfigure(0, minsize=420 if sign_in else 718)
-        card = ttk.Frame(stage, style="AuthPanel.TFrame", padding=(32, 27 if sign_in else 22))
-        card.grid(row=0, column=0, sticky="ew")
+        stage, card = self.auth_panel(420, 27) if sign_in else self.auth_panel(718, 22)
         self.show_auth_brand(card)
         ttk.Label(card, text="Sign in" if sign_in else "Create account", style="AuthTitle.TLabel").pack(
             anchor="w", pady=(9, 3 if sign_in else 12))
@@ -594,10 +637,10 @@ class TaskBuddyApp(tk.Tk):
         brand.pack(fill="x")
         logo = tk.Canvas(brand, width=35, height=35, background=WHITE, highlightthickness=0)
         logo.pack(side="left", padx=(0, 8))
-        logo.create_oval(4, 6, 34, 34, fill=AUTH_PEACH, outline="")
+        logo.create_oval(4, 6, 34, 34, fill=PEACH, outline="")
         logo.create_polygon(3, 8, 13, 4, 24, 3, 31, 9, 30, 22, 24, 29, 11, 30, 5, 26,
-                            fill=AUTH_LAVENDER, outline=AUTH_PLUM, smooth=True, width=1.5)
-        logo.create_line(10, 16, 15, 21, 24, 11, fill=AUTH_PLUM, width=2.5, capstyle="round", joinstyle="round")
+                            fill=LAVENDER, outline=PLUM, smooth=True, width=1.5)
+        logo.create_line(10, 16, 15, 21, 24, 11, fill=PLUM, width=2.5, capstyle="round", joinstyle="round")
         ttk.Label(brand, text="TaskBuddy", style="AuthBrand.TLabel").pack(side="left")
         if self.admin_mode:
             ttk.Label(brand, text="Admin test mode", style="AuthBadge.TLabel").pack(side="right")
@@ -610,19 +653,19 @@ class TaskBuddyApp(tk.Tk):
     def registration_fields(card: ttk.Frame) -> dict[str, AuthField]:
         fields = {}
         for title, accent, definitions in (
-            ("Your account", AUTH_LAVENDER, (
+            ("Your account", LAVENDER, (
                 ("username", "Username", False, "3-40 letters, numbers, or any of . _ -"),
                 ("email", "Email", False, "you@example.com (up to 254 characters)."),
                 ("password", "Password", True, "Use 8 to 128 characters."),
                 ("confirm_password", "Confirm password", True, "Enter the same password again."),
             )),
-            ("Account recovery", AUTH_PEACH, (
+            ("Account recovery", PEACH, (
                 ("security_question", "Security question", False, "Write a question in 3 to 200 characters."),
                 ("security_answer", "Security answer", True, "3-200 characters, any letter case."),
             )),
         ):
             if title == "Account recovery":
-                tk.Frame(card, background=AUTH_EDGE, height=1).pack(fill="x", pady=(4, 10))
+                tk.Frame(card, background=EDGE, height=1).pack(fill="x", pady=(4, 10))
             heading = ttk.Frame(card, style="AuthCard.TFrame")
             heading.pack(fill="x", pady=(0, 3))
             tk.Frame(heading, background=accent, width=5, height=15).pack(side="left", padx=(0, 8))
@@ -784,7 +827,8 @@ class TaskBuddyApp(tk.Tk):
         header.grid(row=0, column=0, sticky="ew", pady=(2, 22))
         header.columnconfigure(0, weight=1)
         self.view_title = tk.StringVar()
-        ttk.Label(header, textvariable=self.view_title, font=("Segoe UI", 25, "bold")).grid(row=0, column=0, sticky="w")
+        ttk.Label(header, textvariable=self.view_title, foreground=PLUM, font=(self.ui_font, 25, "bold")).grid(
+            row=0, column=0, sticky="w")
         self.add_button = ttk.Button(header, text="+ Add task", style="Primary.TButton", command=self.add_task)
         self.add_button.grid(row=0, column=1, sticky="e")
 
@@ -834,10 +878,12 @@ class TaskBuddyApp(tk.Tk):
         details.columnconfigure(0, weight=1)
         self.detail_title = tk.StringVar(value="Select a task to view its details")
         self.detail_meta = tk.StringVar()
-        ttk.Label(details, textvariable=self.detail_title, style="Card.TLabel", font=("Segoe UI", 11, "bold"), wraplength=650).grid(row=0, column=0, sticky="w")
+        ttk.Label(details, textvariable=self.detail_title, style="Card.TLabel", font=(self.ui_font, 11, "bold"),
+                  wraplength=650).grid(row=0, column=0, sticky="w")
         ttk.Label(details, textvariable=self.detail_meta, style="Muted.TLabel", wraplength=650).grid(row=1, column=0, sticky="w", pady=(4, 6))
-        self.description_text = tk.Text(details, height=3, wrap="word", font=("Segoe UI", 10),
+        self.description_text = tk.Text(details, height=3, wrap="word", font=(self.ui_font, 10),
                                          background=WHITE, foreground=MUTED, borderwidth=0,
+                                         selectbackground=LAVENDER, selectforeground=PLUM,
                                          highlightthickness=0, state="disabled")
         self.description_text.grid(row=2, column=0, sticky="ew")
         self.build_subtask_panel()
@@ -1207,31 +1253,54 @@ class TaskBuddyApp(tk.Tk):
 
     def show_password_reset(self) -> None:
         self.reset_screen()
-        self.user=None
-        self.api.token=None
-        self.auth_mode="recovery"
-        self.recovery_for=None
-        card=ttk.Frame(self.shell,style="Card.TFrame",padding=28)
-        card.place(relx=.5,rely=.48,anchor="center",width=510)
-        ttk.Label(card,text="Reset your password",style="Section.TLabel").pack(anchor="w",pady=(0,15))
-        self.recovery_username=entry_field(card,"Username")
-        self.recovery_question_var=tk.StringVar(value="Enter your username, then load your question.")
-        load=ttk.Button(card,text="Load recovery question",command=self.load_recovery_question)
-        load.pack(fill="x",pady=(0,10))
-        ttk.Label(card,textvariable=self.recovery_question_var,style="Muted.TLabel",wraplength=450).pack(anchor="w",pady=(0,10))
-        self.recovery_answer=entry_field(card,"Recovery answer",password=True)
-        self.recovery_password=entry_field(card,"New password",password=True)
-        self.recovery_confirm=entry_field(card,"Confirm new password",password=True)
-        self.login_error=tk.StringVar()
-        ttk.Label(card,textvariable=self.login_error,style="Error.TLabel",wraplength=450).pack(anchor="w",pady=(4,10))
-        save=ttk.Button(card,text="Reset password",style="Primary.TButton",command=self.finish_password_reset)
+        self.user = None
+        self.api.token = None
+        self.auth_mode = "recovery"
+        self.recovery_for = None
+        _, card = self.auth_panel(656, 18)
+        self.show_auth_brand(card)
+        ttk.Label(card, text="Reset your password", style="AuthTitle.TLabel").pack(anchor="w", pady=(8, 10))
+
+        ttk.Label(card, text="1. Find your account", style="AuthSection.TLabel").pack(anchor="w", pady=(0, 4))
+        lookup = ttk.Frame(card, style="AuthCard.TFrame")
+        lookup.pack(fill="x")
+        lookup.columnconfigure(0, weight=1)
+        username = AuthField(lookup, "Username")
+        username.grid(row=0, column=0, sticky="ew")
+        self.recovery_username = username.entry
+        load = ttk.Button(lookup, text="Load recovery question", style="Soft.TButton", cursor="hand2",
+                          command=self.load_recovery_question)
+        load.grid(row=0, column=1, sticky="se", padx=(10, 0))
+
+        ttk.Label(card, text="2. Answer and choose a new password", style="AuthSection.TLabel").pack(
+            anchor="w", pady=(12, 4))
+        self.recovery_question_var = tk.StringVar(value="Your security question will appear here.")
+        ttk.Label(card, textvariable=self.recovery_question_var, style="RecoveryQuestion.TLabel", wraplength=565).pack(
+            fill="x", pady=(0, 9))
+        answer = AuthField(card, "Recovery answer", password=True)
+        answer.pack(fill="x", pady=(0, 8))
+        self.recovery_answer = answer.entry
+        passwords = ttk.Frame(card, style="AuthCard.TFrame")
+        passwords.pack(fill="x")
+        passwords.columnconfigure((0, 1), weight=1, uniform="password")
+        password = AuthField(passwords, "New password", password=True, rule="Use 8 to 128 characters.")
+        confirm = AuthField(passwords, "Confirm new password", password=True)
+        password.grid(row=0, column=0, sticky="new", padx=(0, 7))
+        confirm.grid(row=0, column=1, sticky="new", padx=(7, 0))
+        self.recovery_password, self.recovery_confirm = password.entry, confirm.entry
+
+        self.login_error = tk.StringVar()
+        ttk.Label(card, textvariable=self.login_error, style="AuthError.TLabel", wraplength=585).pack(
+            anchor="w", pady=(2, 5))
+        save = ttk.Button(card, text="Reset password", style="AuthPrimary.TButton", cursor="hand2",
+                          command=self.finish_password_reset)
         save.pack(fill="x")
-        back=ttk.Button(card,text="Back to login",command=self.show_login)
-        back.pack(fill="x",pady=(8,0))
-        self.status_var=tk.StringVar()
-        ttk.Label(card,textvariable=self.status_var,style="Muted.TLabel").pack(anchor="w",pady=(10,0))
-        self.action_widgets=[load,save,back]
-        self.bind("<Return>",lambda event:self.finish_password_reset())
+        back = self.auth_link(card, "Back to sign in", self.show_login)
+        back.pack(pady=(5, 0))
+        self.status_var = tk.StringVar()
+        ttk.Label(self.shell, textvariable=self.status_var, style="AuthFooter.TLabel").grid(row=1, column=0, pady=(0, 16))
+        self.action_widgets = [load, save, back]
+        self.bind("<Return>", lambda event: self.finish_password_reset())
         self.recovery_username.focus_set()
 
     def load_recovery_question(self) -> None:
