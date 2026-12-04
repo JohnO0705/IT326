@@ -11,7 +11,7 @@ from tkinter import font as tkfont
 from urllib.parse import urlsplit
 
 from desktop.api_client import ApiClient, ApiError
-from desktop.checklist import ScrollPanel, TaskChecklist, checklist_icons, rounded_frame
+from desktop.checklist import ChecklistTheme, ScrollPanel, TaskChecklist, checklist_icons
 from desktop.task_dates import TASK_DATES_PATH, TaskDates
 
 BACKGROUND = "#faf3e9"
@@ -593,22 +593,8 @@ class TaskBuddyApp(tk.Tk):
 
     def configure_task_styles(self, style: ttk.Style) -> None:
         family = self.ui_font
-        self.task_surfaces = (
-            rounded_frame(style, self, "TaskCard", WHITE, EDGE),
-            rounded_frame(style, self, "FocusedTaskCard", WHITE, PLUM),
-            rounded_frame(style, self, "SubtaskPanel", SUBTASK_BACKGROUND, SUBTASK_BACKGROUND),
-        )
         self.task_icons = checklist_icons(self, PLUM, WHITE, "#a488a3", LAVENDER)
-        style.element_create("PlannerCheck.indicator", "image", self.task_icons["check"],
-                             ("disabled", "selected", self.task_icons["locked_done"]),
-                             ("disabled", self.task_icons["locked_check"]), ("selected", self.task_icons["done"]),
-                             ("active", self.task_icons["hover_check"]))
-        style.configure("SubtaskRow.TFrame", background=SUBTASK_BACKGROUND)
         for name, fill, color, font in (
-            ("TaskTitle", WHITE, INK, (family, 13, "bold")),
-            ("TaskDoneTitle", WHITE, MUTED, (family, 13, "bold")),
-            ("SubtaskTitle", SUBTASK_BACKGROUND, INK, (family, 11, "bold")),
-            ("SubtaskHint", SUBTASK_BACKGROUND, MUTED, (family, 10)),
             ("TaskKicker", WHITE, PLUM, (family, 9, "bold")),
             ("TaskDetailsTitle", WHITE, INK, (self.planner_title_font, 24, "bold")),
             ("TaskDetailsSection", WHITE, INK, (family, 11, "bold")),
@@ -618,27 +604,6 @@ class TaskBuddyApp(tk.Tk):
             style.configure(name + ".TLabel", background=fill, foreground=color, font=font)
         style.configure("TaskDue.TLabel", background=PEACH_TINT, foreground=PLUM, padding=(7, 3), font=(family, 9, "bold"))
         style.configure("TaskStatus.TLabel", background=LAVENDER, foreground=PLUM, padding=(7, 3), font=(family, 9, "bold"))
-        style.configure("Subtask.TSeparator", background="#ded1e6")
-
-        for name, fill in (("Task", WHITE), ("Subtask", SUBTASK_BACKGROUND)):
-            check = name + ".TCheckbutton"
-            style.layout(check, [("Checkbutton.padding", {"sticky": "nsew", "children": [
-                ("Checkbutton.focus", {"sticky": "nsew", "children": [("PlannerCheck.indicator", {"sticky": ""})]})
-            ]})])
-            style.configure(check, background=fill, focuscolor=PLUM, padding=2)
-            style.map(check, background=[("active", fill), ("disabled", fill)])
-            menu = name + "Menu.TMenubutton"
-            style.layout(menu, [("Menubutton.border", {"sticky": "nsew", "children": [
-                ("Menubutton.padding", {"sticky": "nsew", "children": [("Menubutton.label", {"sticky": "nsew"})]})
-            ]})])
-            style.configure(menu, background=fill, foreground=PLUM, padding=(5, 2), font=(family, 14, "bold"),
-                            borderwidth=0, relief="flat", bordercolor=fill, lightcolor=fill, darkcolor=fill)
-            style.map(menu, background=[("active", LAVENDER), ("focus", LAVENDER)])
-
-        style.configure("ChecklistProgress.TButton", padding=(9, 5), background=LAVENDER, foreground=PLUM,
-                        borderwidth=0, bordercolor=LAVENDER, lightcolor=LAVENDER, darkcolor=LAVENDER,
-                        font=(family, 9, "bold"))
-        style.map("ChecklistProgress.TButton", background=[("disabled", EDGE), ("active", "#dfcce9")])
         style.configure("TaskFilter.TMenubutton", padding=(11, 8), background=WHITE, foreground=INK,
                         arrowcolor=PLUM, borderwidth=1, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE,
                         font=(family, 10))
@@ -1009,7 +974,9 @@ class TaskBuddyApp(tk.Tk):
         filters.add_command(label="Refresh tasks", accelerator="F5", command=self.load_tasks)
         self.filter_button.configure(menu=filters)
 
-        self.checklist = TaskChecklist(content, self)
+        theme = ChecklistTheme(background=BACKGROUND, paper=WHITE, ink=INK, muted=MUTED, plum=PLUM,
+                               border=EDGE, lavender=LAVENDER, subtasks=SUBTASK_BACKGROUND, peach=PEACH_TINT)
+        self.checklist = TaskChecklist(content, self, theme)
         self.checklist.grid(row=2, column=0, sticky="nsew")
         footer = ttk.Frame(content)
         footer.grid(row=3, column=0, sticky="ew", pady=(10, 0))

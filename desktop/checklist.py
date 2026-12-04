@@ -1,19 +1,12 @@
-from collections.abc import Callable
+from bisect import bisect_right
+from dataclasses import dataclass
 import tkinter as tk
 from tkinter import ttk
+from tkinter import font as tkfont
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from desktop.app import TaskBuddyApp
-
-
-TASK_INSET = 13
-TASK_CHECK_GAP = 11
-MENU_GAP = 7
-PROGRESS_GAP = 9
-SUBTASK_INDENT = 21
-SUBTASK_INSET = 12
-SUBTASK_CHECK_GAP = 9
 
 
 def rounded_image(root: tk.Misc, size: int, radius: int, fill: str, outline: str) -> tk.PhotoImage:
@@ -27,15 +20,6 @@ def rounded_image(root: tk.Misc, size: int, radius: int, fill: str, outline: str
                 color = outline if (distance > (radius - 1) ** 2 or x in (0, size - 1)
                                     or y in (0, size - 1)) else fill
                 sprite.put(color, (x, y))
-    return sprite
-
-
-def rounded_frame(style: ttk.Style, root: tk.Misc, name: str, fill: str,
-                  outline: str, radius: int = 9) -> tk.PhotoImage:
-    sprite = rounded_image(root, 2 * radius + 3, radius, fill, outline)
-    element = name + ".border"
-    style.element_create(element, "image", sprite, border=radius + 1, sticky="nsew")
-    style.layout(name + ".TFrame", [(element, {"sticky": "nsew"})])
     return sprite
 
 
@@ -185,380 +169,487 @@ class ScrollPanel(ttk.Frame):
             self.canvas.yview_moveto(max(0, offset) / max(1, self.body.winfo_height()))
 
 
-class ChecklistCheck(ttk.Checkbutton):
-    def __init__(self, parent: ttk.Frame, completed: bool, action: Callable[[], None], style: str) -> None:
-        super().__init__(parent, cursor="hand2", style=style)
-        self.variable = str(self) + ".checked"
-        self.set_completed(completed)
-
-        def toggle() -> None:
-            self.tk.globalsetvar(self.variable, int(self.completed))
-            action()
-
-        self.configure(variable=self.variable, command=toggle)
-
-    def set_completed(self, completed: bool) -> None:
-        self.completed = completed
-        self.tk.globalsetvar(self.variable, int(completed))
-
-    def destroy(self) -> None:
-        super().destroy()
-        self.tk.globalunsetvar(self.variable)
+@dataclass(frozen=True)
+class ChecklistTheme:
+    background: str
+    paper: str
+    ink: str
+    muted: str
+    plum: str
+    border: str
+    lavender: str
+    subtasks: str
+    peach: str
 
 
-class TaskChecklist(ScrollPanel):
-    def __init__(self, parent: ttk.Frame, app: "TaskBuddyApp") -> None:
-        super().__init__(parent, background=ttk.Style(app).lookup("TFrame", "background"))
+RowKey = tuple[str, int]
+Action = tuple[RowKey, str]
+Bounds = tuple[float, float, float, float]
+
+
+def rounded_points(box: Bounds, radius: float = 9) -> tuple[float, ...]:
+    x1, y1, x2, y2 = box
+    r = min(radius, (x2 - x1) / 2, (y2 - y1) / 2)
+    return (x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1,
+            x2, y1 + r, x2, y1 + r, x2, y2 - r, x2, y2 - r, x2, y2,
+            x2 - r, y2, x2 - r, y2, x1 + r, y2, x1 + r, y2, x1, y2,
+            x1, y2 - r, x1, y2 - r, x1, y1 + r, x1, y1 + r, x1, y1)
+
+
+@dataclass
+class PaintedRow:
+    tag: str
+    stamp: tuple
+    top: int
+    height: int
+    hitboxes: dict[str, Bounds]
+    checkbox: int
+    completed: bool
+    deleted: bool
+    progress: int | None = None
+
+
+class TaskChecklist(ttk.Frame):
+    def __init__(self, parent: ttk.Frame, app: "TaskBuddyApp", theme: ChecklistTheme) -> None:
+        super().__init__(parent)
         self.app = app
-        self.view = ""
+        self.colors = theme
+        self.tasks: list[dict] = []
         self.expanded: set[int] = set()
-        self.rows: dict[int, TaskRow] = {}
-        self.controls: set[ttk.Widget] = set()
-        self.focus_targets: dict[tuple, tk.Misc] = {}
-        self.empty_label: ttk.Label | None = None
+        self.rows: dict[RowKey, PaintedRow] = {}
+        self.panels: dict[int, int] = {}
+        self.entries: dict[RowKey, tuple[dict, dict | None]] = {}
+        self.order: list[RowKey] = []
+        self.tops: list[int] = []
+        self.actions: list[Action] = []
+        self.active: Action | None = None
+        self.hover: Action | None = None
+        self.pressed: Action | None = None
+        self.has_focus = False
         self.busy = False
-        self.divider_color = ttk.Style(self).lookup("Subtask.TSeparator", "background")
-        self.body.columnconfigure(0, weight=1)
+        self.view = ""
+        self.empty = ""
+        self.width = 0
+        self.total_height = 0
+        self.layout_job: str | None = None
+        self.menu: tk.Menu | None = None
 
-    def set_busy(self, busy: bool) -> None:
-        if busy == self.busy:
-            return
-        self.busy = busy
-        state = ["disabled" if busy else "!disabled"]
-        for widget in self.controls:
-            widget.state(state)
+        def font(size: int, weight: str = "normal") -> tkfont.Font:
+            return tkfont.Font(root=self, family=app.ui_font, size=size, weight=weight)
+
+        self.title_font = font(13, "bold")
+        self.subtask_font = font(11, "bold")
+        self.note_font = font(10)
+        self.badge_font = font(9, "bold")
+        self.footer_font = font(9)
+        self.badge_height = self.badge_font.metrics("linespace") + 6
+        self.progress_height = self.badge_height + 4
+        self.note_height = self.note_font.metrics("linespace")
+
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+        self.canvas = tk.Canvas(self, background=theme.background, highlightthickness=0, width=1, height=1,
+                                yscrollincrement=24, takefocus=False)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.scrollbar.grid(row=0, column=1, sticky="ns", padx=(5, 0))
+        self.columnconfigure(1, minsize=self.scrollbar.winfo_reqwidth() + 5)
+        self.scrollbar_visible = True
+        self.canvas.configure(yscrollcommand=self.scroll_changed)
+        self.focus_ring = self.canvas.create_polygon(0, 0, 1, 0, 1, 1, fill="", outline=theme.plum,
+                                                     smooth=True, state="hidden")
+        self.empty_item = self.canvas.create_text(0, 46, anchor="n", justify="center",
+                                                  font=self.footer_font, fill=theme.muted, state="hidden")
+        self.canvas.bind("<Configure>", self.resize)
+        self.canvas.bind("<ButtonPress-1>", self.press)
+        self.canvas.bind("<ButtonRelease-1>", self.release)
+        self.canvas.bind("<Double-Button-1>", self.open_on_double_click)
+        self.canvas.bind("<Motion>", self.pointer)
+        self.canvas.bind("<Leave>", lambda event: self.set_hover(None))
+        self.canvas.bind("<FocusIn>", self.focus_in)
+        self.canvas.bind("<FocusOut>", self.focus_out)
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.canvas.bind(sequence, self.scroll_wheel)
+        for sequence, direction in (("<Tab>", 1), ("<Shift-Tab>", -1), ("<ISO_Left_Tab>", -1)):
+            self.canvas.bind(sequence, lambda event, direction=direction: self.step(direction))
+        self.canvas.bind("<Up>", lambda event: self.move_row(-1))
+        self.canvas.bind("<Down>", lambda event: self.move_row(1))
+        self.canvas.bind("<Prior>", lambda event: self.page(-1))
+        self.canvas.bind("<Next>", lambda event: self.page(1))
+        self.canvas.bind("<Return>", lambda event: self.invoke_focused())
+        self.canvas.bind("<space>", lambda event: self.invoke_focused())
+        self.canvas.bind("<Shift-F10>", lambda event: self.invoke_menu())
+
+    def resize(self, event: tk.Event) -> None:
+        if event.width != self.width:
+            self.width = event.width
+            if self.layout_job is None:
+                self.layout_job = self.after_idle(self.layout_on_idle)
+
+    def layout_on_idle(self) -> None:
+        self.layout_job = None
+        self.layout()
 
     def render(self, tasks: list[dict], view: str, empty: str) -> None:
         if view != self.view:
             self.canvas.yview_moveto(0)
-        self.view = view
-        focused = self.focus_get()
-        focus_key = getattr(focused, "checklist_key", None)
-        visible = {task["task_id"] for task in tasks}
-        for task_id in self.rows.keys() - visible:
-            self.rows.pop(task_id).group.destroy()
+            self.active = None
+        if bool(tasks) != bool(self.tasks):
+            self.canvas.configure(takefocus=bool(tasks))
+        self.tasks, self.view, self.empty = tasks, view, empty
+        self.layout()
 
-        if tasks and self.empty_label is not None:
-            self.empty_label.destroy()
-            self.empty_label = None
-        elif not tasks:
-            if self.empty_label is None:
-                self.empty_label = ttk.Label(self.body, text=empty, style="Footer.TLabel", justify="center")
-                self.empty_label.grid(row=0, column=0, pady=46)
-                self.track_children(self.empty_label)
-            else:
-                self.empty_label.configure(text=empty)
-
-        for position, task in enumerate(tasks):
-            task_id = task["task_id"]
-            row = self.rows.get(task_id)
-            if row and row.item["is_deleted"] != task["is_deleted"]:
-                row.group.destroy()
-                row = None
-            if row is None:
-                row = self.rows[task_id] = TaskRow(self, task)
-            else:
-                row.update(task)
-            row.place(position)
-        replacement = self.focus_targets.get(focus_key)
-        if replacement is not None and replacement is not focused:
-            replacement.focus_set()
-
-    def register_widget(self, widget: tk.Misc, key: tuple, *,
-                        control: bool = False, locked: bool = False) -> None:
-        widget.checklist_key = key
-        self.focus_targets[key] = widget
-        if control and not locked:
-            self.controls.add(widget)
-        if locked or (control and self.busy):
-            widget.state(["disabled"])
-
-        def removed(event: tk.Event) -> None:
-            self.controls.discard(widget)
-            if self.focus_targets.get(key) is widget:
-                self.focus_targets.pop(key)
-
-        widget.bind("<Destroy>", removed, add="+")
-
-    def checkbox(self, parent: ttk.Frame, item: dict, command: Callable[[], None],
-                 key: tuple, *, child: bool = False, deleted: bool = False) -> ChecklistCheck:
-        check = ChecklistCheck(parent, item["is_completed"], command,
-                               "Subtask.TCheckbutton" if child else "Task.TCheckbutton")
-        self.register_widget(check, (*key, "check"), control=True, locked=deleted)
-        return check
-
-    def menu_button(self, parent: ttk.Frame, commands: list[tuple[str, Callable[[], None]]],
-                    key: tuple, *, child: bool = False) -> tuple[ttk.Menubutton, tk.Menu]:
-        button = ttk.Menubutton(parent, text="⋯", image=self.app.task_icons["more"], compound="image",
-                                width=3, takefocus=True, cursor="hand2",
-                                style="SubtaskMenu.TMenubutton" if child else "TaskMenu.TMenubutton")
-        menu = self.app.planner_menu(button)
-        for label, command in commands:
-            menu.add_command(label=label, command=command)
-        button.configure(menu=menu)
-        self.register_widget(button, (*key, "menu"), control=True)
-        return button, menu
-
-    def bind_details(self, row: ttk.Frame, widgets: tuple[tk.Misc, ...], command: Callable[[], None],
-                     key: tuple, *, card: bool = False) -> None:
-        def open_details(event: tk.Event) -> str:
-            command()
-            return "break"
-
-        for widget in (row, *widgets):
-            widget.bind("<Button-1>", lambda event: row.focus_set())
-            widget.bind("<Double-Button-1>", open_details)
-        row.bind("<Return>", open_details)
-        row.bind("<space>", open_details)
-        if card:
-            row.bind("<FocusIn>", lambda event: row.configure(style="FocusedTaskCard.TFrame"))
-            row.bind("<FocusOut>", lambda event: row.configure(style="TaskCard.TFrame"))
-        self.register_widget(row, (*key, "details"))
-
-
-class TaskRow:
-    def __init__(self, checklist: TaskChecklist, task: dict) -> None:
-        self.checklist = checklist
-        self.app = checklist.app
-        self.item = task
-        self.key = ("task", task["task_id"])
-        self.position = -1
-        self.group = ttk.Frame(checklist.body)
-        self.row = ttk.Frame(self.group, style="TaskCard.TFrame", padding=(TASK_INSET, 10), takefocus=True)
-        self.row.pack(fill="x")
-        self.row.columnconfigure(1, weight=1)
-        self.check = checklist.checkbox(self.row, task, lambda: self.app.toggle_task(self.item, "is_completed"),
-                                        self.key, deleted=task["is_deleted"])
-        self.check.grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, TASK_CHECK_GAP))
-        self.title = ttk.Label(self.row, text=task["title"], cursor="hand2", width=1, style=self.title_style())
-        checklist.wrap_label(self.title)
-        self.title.grid(row=0, column=1, sticky="ew")
-        meta = ttk.Frame(self.row, style="Card.TFrame")
-        meta.grid(row=1, column=1, sticky="ew", pady=(4, 0))
-        self.due_text = self.app.task_dates.label(task)
-        self.due = ttk.Label(meta, text=self.due_text, style="Muted.TLabel")
-        self.due.pack(side="left")
-        self.pinned = ttk.Label(meta, text="Pinned", style="TaskDue.TLabel")
-        self.show_pin(task["is_pinned"])
-
-        def details() -> None:
-            self.app.show_task_details(self.item)
-
-        checklist.bind_details(self.row, (self.title, meta, self.due, self.pinned), details, self.key, card=True)
-        commands = [("View details", details)]
-        if task["is_deleted"]:
-            commands.append(("Restore", lambda: self.app.restore_task(self.item)))
-        else:
-            commands.extend([
-                (self.pin_action(), lambda: self.app.toggle_task(self.item, "is_pinned")),
-                (self.hide_action(), lambda: self.app.toggle_task(self.item, "is_hidden")),
-                ("Delete", lambda: self.app.delete_task(self.item)),
-            ])
-        more, self.menu = checklist.menu_button(self.row, commands, self.key)
-        more.grid(row=0, column=3, rowspan=2, padx=(MENU_GAP, 0), sticky="e")
-        self.progress: ttk.Button | None = None
-        self.progress_text = ""
-        self.panel: ttk.Frame | None = None
-        self.panel_visible = False
-        self.subtasks: dict[int, SubtaskRow] = {}
-        checklist.track_children(self.group)
-        self.update_progress()
-        occupied = 2 * TASK_INSET + self.check.winfo_reqwidth() + TASK_CHECK_GAP + more.winfo_reqwidth() + MENU_GAP
-        if self.progress is not None:
-            occupied += self.progress.winfo_reqwidth() + PROGRESS_GAP
-        checklist.set_wrap_width(self.title, checklist.viewport_width - occupied)
-        self.sync_expansion()
-
-    def place(self, position: int) -> None:
-        if position != self.position:
-            self.position = position
-            self.group.grid(row=position, column=0, sticky="ew", pady=(0, 10))
-
-    def title_style(self) -> str:
-        return "TaskDoneTitle.TLabel" if self.item["is_completed"] else "TaskTitle.TLabel"
-
-    def show_pin(self, pinned: bool) -> None:
-        if pinned:
-            self.pinned.pack(side="left", padx=(7, 0))
-        else:
-            self.pinned.pack_forget()
-
-    def pin_action(self) -> str:
-        return "Unpin" if self.item["is_pinned"] else "Pin"
-
-    def hide_action(self) -> str:
-        return "Unhide" if self.item["is_hidden"] else "Hide"
-
-    def update(self, task: dict) -> None:
-        previous = self.item
-        self.item = task
-        if previous["is_completed"] != task["is_completed"]:
-            self.check.set_completed(task["is_completed"])
-            self.title.configure(style=self.title_style())
-        if previous["title"] != task["title"]:
-            self.title.configure(text=task["title"])
-        due = self.app.task_dates.label(task)
-        if due != self.due_text:
-            self.due_text = due
-            self.due.configure(text=due)
-        if previous["is_pinned"] != task["is_pinned"]:
-            self.show_pin(task["is_pinned"])
-            if not task["is_deleted"]:
-                self.menu.entryconfigure(1, label=self.pin_action())
-        if previous["is_hidden"] != task["is_hidden"] and not task["is_deleted"]:
-            self.menu.entryconfigure(2, label=self.hide_action())
-        if previous["subtasks"] != task["subtasks"]:
-            self.update_progress()
-            if self.panel is not None:
-                self.update_subtasks()
-        self.sync_expansion()
-
-    def progress_icon(self) -> tk.PhotoImage:
-        return self.app.task_icons["collapse" if self.item["task_id"] in self.checklist.expanded else "expand"]
-
-    def update_progress(self) -> None:
-        children = self.item["subtasks"]
-        text = f'{sum(child["is_completed"] for child in children)} of {len(children)} done' if children else ""
-        if text == self.progress_text:
+    def layout(self) -> None:
+        if self.layout_job is not None:
+            self.after_cancel(self.layout_job)
+            self.layout_job = None
+        if self.width <= 2:
             return
-        if not text:
-            self.progress.grid_remove()
+        self.entries.clear()
+        self.order.clear()
+        self.tops.clear()
+        self.actions.clear()
+        panels = set()
+        y = 0
+        for task in self.tasks:
+            y += self.layout_row(task, None, y) + 6
+            children = task["subtasks"]
+            if children and task["task_id"] in self.expanded:
+                start = y
+                y += 4
+                for index, child in enumerate(children):
+                    y += self.layout_row(child, task, y, divider=index > 0)
+                y += 4
+                task_id = task["task_id"]
+                panels.add(task_id)
+                points = rounded_points((21, start, self.width - 1, y))
+                if task_id not in self.panels:
+                    panel = self.canvas.create_polygon(*points, fill=self.colors.subtasks, outline="", smooth=True)
+                    self.canvas.tag_lower(panel)
+                    self.panels[task_id] = panel
+                else:
+                    self.canvas.coords(self.panels[task_id], *points)
+            y += 4
+
+        for key in self.rows.keys() - self.entries.keys():
+            self.canvas.delete(self.rows.pop(key).tag)
+        for task_id in self.panels.keys() - panels:
+            self.canvas.delete(self.panels.pop(task_id))
+        if self.tasks:
+            self.canvas.itemconfigure(self.empty_item, state="hidden")
         else:
-            if self.progress is None:
-                self.progress = ttk.Button(self.row, image=self.progress_icon(), compound="left",
-                                           style="ChecklistProgress.TButton", cursor="hand2",
-                                           command=self.toggle_expansion)
-                self.checklist.register_widget(self.progress, (*self.key, "expand"), control=True)
-                self.checklist.track_children(self.progress)
-            self.progress.configure(text=text)
-            if not self.progress_text:
-                self.progress.grid(row=0, column=2, rowspan=2, padx=(PROGRESS_GAP, 0), sticky="e")
-        self.progress_text = text
+            self.canvas.coords(self.empty_item, self.width / 2, 46)
+            self.canvas.itemconfigure(self.empty_item, text=self.empty, state="normal")
+        self.total_height = y
+        self.canvas.configure(scrollregion=(0, 0, self.width, y))
+        if self.active not in self.actions:
+            self.active = self.actions[0] if self.has_focus and self.actions else None
+        self.set_hover(None)
+        self.refresh_focus()
 
-    def toggle_expansion(self) -> None:
-        task_id = self.item["task_id"]
-        if task_id in self.checklist.expanded:
-            self.checklist.expanded.discard(task_id)
+    def layout_row(self, item: dict, parent: dict | None, top: int, *, divider: bool = False) -> int:
+        is_subtask = parent is not None
+        kind = "subtask" if is_subtask else "task"
+        key = (kind, item[kind + "_id"])
+        title = item["title"]
+        completed = item["is_completed"]
+        deleted = (parent if is_subtask else item)["is_deleted"]
+        pinned = not is_subtask and item["is_pinned"]
+        if is_subtask:
+            description = " ".join(item["description"].split())
+            note = description if len(description) <= 220 else description[:217].rstrip() + "..."
+            progress = ""
         else:
-            self.checklist.expanded.add(task_id)
-        self.sync_expansion()
-
-    def sync_expansion(self) -> None:
-        show = bool(self.item["subtasks"]) and self.item["task_id"] in self.checklist.expanded
-        if show == self.panel_visible:
-            return
-        self.panel_visible = show
-        if show:
-            if self.panel is None:
-                self.panel = ttk.Frame(self.group, style="SubtaskPanel.TFrame", padding=(SUBTASK_INSET, 4))
-                self.panel.columnconfigure(0, weight=1)
-                self.checklist.track_children(self.panel)
-                self.update_subtasks()
-            self.panel.pack(fill="x", padx=(SUBTASK_INDENT, 0), pady=(6, 0))
+            note = self.app.task_dates.label(item)
+            children = item["subtasks"]
+            progress = f'{sum(child["is_completed"] for child in children)} of {len(children)} done' if children else ""
+        expanded = not is_subtask and item["task_id"] in self.expanded
+        stamp = (self.width, title, note, completed, deleted, pinned, progress, expanded, divider)
+        row = self.rows.get(key)
+        if row is not None and row.stamp == stamp:
+            if row.top != top:
+                self.canvas.move(row.tag, 0, top - row.top)
+                row.top = top
         else:
-            self.panel.pack_forget()
-        self.progress.configure(image=self.progress_icon())
+            tag = f"{kind}:{key[1]}"
+            if row is not None:
+                self.canvas.delete(tag)
+            row = self.draw_row(tag, stamp, top, is_subtask)
+            self.rows[key] = row
 
-    def update_subtasks(self) -> None:
-        children = self.item["subtasks"]
-        visible = {child["subtask_id"] for child in children}
-        for child_id in self.subtasks.keys() - visible:
-            self.subtasks.pop(child_id).destroy()
-        for position, child in enumerate(children):
-            child_id = child["subtask_id"]
-            row = self.subtasks.get(child_id)
-            if row is None:
-                row = self.subtasks[child_id] = SubtaskRow(self, child)
-            else:
-                row.update(child)
-            row.place(position)
+        self.entries[key] = (item, parent)
+        self.tops.append(top)
+        self.order.append(key)
+        self.actions.extend((key, action) for action in row.hitboxes)
+        return row.height
 
+    def draw_row(self, tag: str, stamp: tuple, top: int, is_subtask: bool) -> PaintedRow:
+        width, title, note, completed, deleted, pinned, progress, expanded, divider = stamp
+        c, color = self.canvas, self.colors
+        left, right = (21, width - 1) if is_subtask else (0, width - 1)
+        text_x = left + (48 if is_subtask else 52)
+        pad_y = 6 if is_subtask else 10
+        menu_x = right - 26
+        if progress:
+            pill_width = self.badge_font.measure(progress) + 38
+            pill_right = menu_x - 21
+            limit = pill_right - pill_width - 9
+        else:
+            limit = menu_x - 20
+        wrap = max(1, limit - text_x)
+        title_y = top + pad_y + int(divider)
+        title_item = c.create_text(text_x, title_y, anchor="nw", width=wrap, tags=tag, text=title,
+                                   font=self.subtask_font if is_subtask else self.title_font,
+                                   fill=color.muted if completed and not is_subtask else color.ink)
+        after_title = c.bbox(title_item)[3]
+        note_y = after_title + (2 if is_subtask else 3)
+        if note:
+            label = c.create_text(text_x, note_y, anchor="nw", tags=tag, text=note,
+                                  width=wrap if is_subtask else 0, font=self.note_font, fill=color.muted)
+            bottom = c.bbox(label)[3]
+            if pinned:
+                badge_x = c.bbox(label)[2] + 6
+                badge_y = note_y + (self.note_height - self.badge_height) / 2
+                c.create_rectangle(badge_x, badge_y, badge_x + self.badge_font.measure("Pinned") + 14,
+                                   badge_y + self.badge_height, fill=color.peach, outline="", tags=tag)
+                c.create_text(badge_x + 7, badge_y + self.badge_height / 2, text="Pinned", anchor="w",
+                              font=self.badge_font, fill=color.plum, tags=tag)
+                bottom = max(bottom, int(badge_y + self.badge_height))
+        else:
+            bottom = after_title
 
-class SubtaskRow:
-    def __init__(self, task: TaskRow, child: dict) -> None:
-        self.task = task
-        self.checklist = task.checklist
-        self.app = task.app
-        self.item = child
-        self.position = -1
-        self.divider: tk.Frame | None = None
-        key = ("subtask", child["subtask_id"])
-        self.row = ttk.Frame(task.panel, style="SubtaskRow.TFrame", padding=(0, 6), takefocus=True)
-        self.row.columnconfigure(1, weight=1)
-        deleted = task.item["is_deleted"]
-        self.check = self.checklist.checkbox(self.row, child, lambda: self.app.toggle_subtask(self.item),
-                                             key, child=True, deleted=deleted)
-        self.check.grid(row=0, column=0, sticky="nw", padx=(0, SUBTASK_CHECK_GAP))
-        self.title = ttk.Label(self.row, text=child["title"], style="SubtaskTitle.TLabel", width=1, cursor="hand2")
-        self.checklist.wrap_label(self.title)
-        self.title.grid(row=0, column=1, sticky="ew")
-        self.note = ttk.Label(self.row, style="SubtaskHint.TLabel", width=1)
-        self.checklist.wrap_label(self.note)
-        self.preview = ""
-        self.update_note(child["description"])
-
-        def details() -> None:
-            self.app.show_task_details(self.item, self.task.item)
-
-        self.checklist.bind_details(self.row, (self.title, self.note), details, key)
-        commands = [("View details", details)]
+        height = max(bottom - top + pad_y, 2 * pad_y + 20)
+        if not is_subtask:
+            card = c.create_polygon(*rounded_points((left + .5, top + .5, right, top + height)),
+                                    fill=color.paper, outline=color.border, smooth=True, tags=tag)
+            c.tag_lower(card, title_item)
+        elif divider:
+            c.create_line(left + 40, top, right - 42, top, fill="#ded1e6", tags=tag)
+        hitboxes: dict[str, Bounds] = {"details": (left, 0, right, height)}
+        check_x = left + 25
+        check_y = pad_y + int(divider) + 10 if is_subtask else height / 2
+        check_icon = self.check_icon(completed, deleted, False)
+        checkbox = c.create_image(check_x, top + check_y, image=check_icon, tags=tag)
         if not deleted:
-            commands.extend([
-                ("Edit subtask", lambda: self.app.edit_subtask(self.item, self.task.item)),
-                (self.reminder_action(), lambda: self.app.manage_reminder(self.item, "subtask")),
-                ("Delete subtask", lambda: self.app.delete_subtask(self.item)),
-            ])
-        more, self.menu = self.checklist.menu_button(self.row, commands, key, child=True)
-        more.grid(row=0, column=2, rowspan=2, padx=(MENU_GAP, 0), sticky="e")
-        occupied = (SUBTASK_INDENT + 2 * SUBTASK_INSET + self.check.winfo_reqwidth() + SUBTASK_CHECK_GAP
-                    + more.winfo_reqwidth() + MENU_GAP)
-        width = self.checklist.viewport_width - occupied
-        self.checklist.set_wrap_width(self.title, width)
-        self.checklist.set_wrap_width(self.note, width)
-        self.checklist.track_children(self.row)
+            hitboxes["check"] = (check_x - 13, check_y - 13, check_x + 13, check_y + 13)
+        mid = height / 2
+        pill = None
+        if progress:
+            pill_x = pill_right - pill_width
+            pill_y = mid - self.progress_height / 2
+            pill = c.create_rectangle(pill_x, top + pill_y, pill_right, top + pill_y + self.progress_height,
+                                      fill=color.border if self.busy else color.lavender, outline="", tags=tag)
+            c.create_image(pill_x + 16, top + mid, image=self.app.task_icons["collapse" if expanded else "expand"],
+                           tags=tag)
+            c.create_text(pill_x + 35, top + mid, text=progress, anchor="w",
+                          font=self.badge_font, fill=color.plum, tags=tag)
+            hitboxes["progress"] = (pill_x, pill_y, pill_right, pill_y + self.progress_height)
+        c.create_image(menu_x, top + mid, image=self.app.task_icons["more"], tags=tag)
+        hitboxes["menu"] = (menu_x - 16, mid - 14, menu_x + 16, mid + 14)
+        return PaintedRow(tag, stamp, top, height, hitboxes, checkbox, completed, deleted, pill)
 
-    def place(self, position: int) -> None:
-        if self.position == position:
-            return
-        self.position = position
-        self.row.grid(row=2 * position + 1, column=0, sticky="ew")
-        if position:
-            if self.divider is None:
-                self.divider = tk.Frame(self.task.panel, height=1, background=self.checklist.divider_color)
-                self.checklist.track_children(self.divider)
-            self.divider.grid(row=2 * position, column=0, sticky="ew", padx=(29, 31))
-        elif self.divider is not None:
-            self.divider.grid_remove()
-
-    def update_note(self, description: str) -> None:
-        description = " ".join(description.split())
-        preview = description if len(description) <= 220 else description[:217].rstrip() + "..."
-        if preview == self.preview:
-            return
-        if preview:
-            self.note.configure(text=preview)
-            if not self.preview:
-                self.note.grid(row=1, column=1, sticky="ew", pady=(2, 0))
+    def check_icon(self, completed: bool, deleted: bool, hover: bool) -> tk.PhotoImage:
+        if deleted or self.busy:
+            name = "locked_done" if completed else "locked_check"
         else:
-            self.note.grid_remove()
-        self.preview = preview
+            name = "done" if completed else "hover_check" if hover else "check"
+        return self.app.task_icons[name]
 
-    def reminder_action(self) -> str:
-        return "Edit reminder" if self.item.get("reminder") else "Set reminder"
+    def set_busy(self, busy: bool) -> None:
+        if busy != self.busy:
+            self.busy = busy
+            for key in self.rows:
+                self.style_row(key)
+            self.refresh_focus()
 
-    def update(self, child: dict) -> None:
-        previous = self.item
-        self.item = child
-        if previous["is_completed"] != child["is_completed"]:
-            self.check.set_completed(child["is_completed"])
-        if previous["title"] != child["title"]:
-            self.title.configure(text=child["title"])
-        if previous["description"] != child["description"]:
-            self.update_note(child["description"])
-        if not self.task.item["is_deleted"] and bool(previous.get("reminder")) != bool(child.get("reminder")):
-            self.menu.entryconfigure(2, label=self.reminder_action())
+    def style_row(self, key: RowKey) -> None:
+        row = self.rows.get(key)
+        if row is None:
+            return
+        self.canvas.itemconfigure(row.checkbox,
+                                  image=self.check_icon(row.completed, row.deleted, self.hover == (key, "check")))
+        if row.progress is not None:
+            fill = self.colors.border if self.busy else "#dfcce9" if self.hover == (key, "progress") else self.colors.lavender
+            self.canvas.itemconfigure(row.progress, fill=fill)
+
+    def target(self, event: tk.Event) -> Action | None:
+        x, y = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
+        index = bisect_right(self.tops, y) - 1
+        if index < 0:
+            return None
+        key = self.order[index]
+        row = self.rows[key]
+        for action, (x1, y1, x2, y2) in reversed(row.hitboxes.items()):
+            if x1 <= x <= x2 and y1 <= y - row.top <= y2:
+                return key, action
+        return None
+
+    def set_hover(self, target: Action | None) -> None:
+        if self.hover == target:
+            return
+        old, self.hover = self.hover, target
+        for key in {action[0] for action in (old, target) if action is not None}:
+            self.style_row(key)
+        self.canvas.configure(cursor="hand2" if target and not self.busy else "")
+
+    def pointer(self, event: tk.Event) -> None:
+        self.set_hover(self.target(event))
+
+    def press(self, event: tk.Event) -> str:
+        self.pressed = self.target(event)
+        if self.pressed is not None:
+            self.active = self.pressed
+            self.canvas.focus_set()
+            self.refresh_focus()
+        return "break"
+
+    def release(self, event: tk.Event) -> str:
+        action, self.pressed = self.pressed, None
+        if action is not None and action[1] != "details" and self.target(event) == action:
+            self.invoke(action)
+        return "break"
+
+    def open_on_double_click(self, event: tk.Event) -> str:
+        self.pressed = None
+        target = self.target(event)
+        if target is not None and target[1] == "details":
+            self.invoke(target)
+        return "break"
+
+    def focus_in(self, event: tk.Event) -> None:
+        self.has_focus = True
+        if self.active is None and self.actions:
+            self.active = self.actions[0]
+        self.refresh_focus()
+
+    def focus_out(self, event: tk.Event) -> None:
+        self.has_focus = False
+        self.refresh_focus()
+
+    def bounds(self, action: Action) -> Bounds:
+        key, kind = action
+        row = self.rows[key]
+        x1, y1, x2, y2 = row.hitboxes[kind]
+        return x1, y1 + row.top, x2, y2 + row.top
+
+    def refresh_focus(self) -> None:
+        if not self.has_focus or not self.active or self.busy:
+            self.canvas.itemconfigure(self.focus_ring, state="hidden")
+            return
+        points = rounded_points(self.bounds(self.active), radius=9 if self.active[1] == "details" else 4)
+        self.canvas.coords(self.focus_ring, *points)
+        self.canvas.tag_raise(self.focus_ring)
+        self.canvas.itemconfigure(self.focus_ring, state="normal")
+
+    def focus_action(self, action: Action) -> str:
+        self.active = action
+        _, y1, _, y2 = self.bounds(action)
+        top = self.canvas.canvasy(0)
+        height = self.canvas.winfo_height()
+        if y1 < top or y2 > top + height:
+            offset = y1 - 8 if y1 < top else y2 - height + 8
+            self.canvas.yview_moveto(max(0, offset) / max(1, self.total_height))
+        self.refresh_focus()
+        return "break"
+
+    def step(self, direction: int) -> str | None:
+        if self.active not in self.actions:
+            return None
+        index = self.actions.index(self.active) + direction
+        if 0 <= index < len(self.actions):
+            return self.focus_action(self.actions[index])
+        self.active = None
+        return None
+
+    def move_row(self, direction: int) -> str:
+        if self.active:
+            index = self.order.index(self.active[0]) + direction
+            if 0 <= index < len(self.order):
+                return self.focus_action((self.order[index], "details"))
+        return "break"
+
+    def invoke_focused(self) -> str:
+        if self.active:
+            self.invoke(self.active)
+        return "break"
+
+    def invoke_menu(self) -> str:
+        if self.active:
+            self.invoke((self.active[0], "menu"))
+        return "break"
+
+    def invoke(self, action: Action) -> None:
+        key, kind = action
+        if self.busy or key not in self.entries:
+            return
+        item, parent = self.entries[key]
+        if kind == "details":
+            self.app.show_task_details(item, parent)
+        elif kind == "check":
+            if parent is None:
+                self.app.toggle_task(item, "is_completed")
+            else:
+                self.app.toggle_subtask(item)
+        elif kind == "progress":
+            if item["task_id"] in self.expanded:
+                self.expanded.discard(item["task_id"])
+            else:
+                self.expanded.add(item["task_id"])
+            self.layout()
+        elif kind == "menu":
+            self.open_menu(key, item, parent)
+
+    def open_menu(self, key: RowKey, item: dict, parent: dict | None) -> None:
+        if self.menu is None:
+            self.menu = self.app.planner_menu(self.canvas)
+        menu = self.menu
+        menu.delete(0, "end")
+        menu.add_command(label="View details", command=lambda: self.app.show_task_details(item, parent))
+        if parent is not None:
+            if not parent["is_deleted"]:
+                menu.add_command(label="Edit subtask", command=lambda: self.app.edit_subtask(item, parent))
+                menu.add_command(label="Edit reminder" if item.get("reminder") else "Set reminder",
+                                 command=lambda: self.app.manage_reminder(item, "subtask"))
+                menu.add_command(label="Delete subtask", command=lambda: self.app.delete_subtask(item))
+        elif item["is_deleted"]:
+            menu.add_command(label="Restore", command=lambda: self.app.restore_task(item))
+        else:
+            menu.add_command(label="Unpin" if item["is_pinned"] else "Pin",
+                             command=lambda: self.app.toggle_task(item, "is_pinned"))
+            menu.add_command(label="Unhide" if item["is_hidden"] else "Hide",
+                             command=lambda: self.app.toggle_task(item, "is_hidden"))
+            menu.add_command(label="Delete", command=lambda: self.app.delete_task(item))
+        x, _, _, y = self.bounds((key, "menu"))
+        try:
+            menu.tk_popup(int(self.canvas.winfo_rootx() + x - self.canvas.canvasx(0)),
+                          int(self.canvas.winfo_rooty() + y - self.canvas.canvasy(0)))
+        finally:
+            menu.grab_release()
+
+    def scroll_changed(self, first: str, last: str) -> None:
+        self.scrollbar.set(first, last)
+        visible = float(first) > 0 or float(last) < 1
+        if visible != self.scrollbar_visible:
+            self.scrollbar_visible = visible
+            if visible:
+                self.scrollbar.grid()
+            else:
+                self.scrollbar.grid_remove()
+
+    def scroll_wheel(self, event: tk.Event) -> str:
+        if event.num in (4, 5):
+            amount = -2 if event.num == 4 else 2
+        else:
+            steps = max(1, abs(event.delta) // 120)
+            amount = -steps if event.delta > 0 else steps
+        self.canvas.yview_scroll(amount, "units")
+        return "break"
+
+    def page(self, amount: int) -> str:
+        self.canvas.yview_scroll(amount, "pages")
+        return "break"
 
     def destroy(self) -> None:
-        self.row.destroy()
-        if self.divider is not None:
-            self.divider.destroy()
+        if self.layout_job is not None:
+            self.after_cancel(self.layout_job)
+        super().destroy()
