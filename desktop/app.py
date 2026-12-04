@@ -11,7 +11,7 @@ from tkinter import font as tkfont
 from urllib.parse import urlsplit
 
 from desktop.api_client import ApiClient, ApiError
-from desktop.checklist import ScrollPanel, TaskChecklist, checklist_icons, rounded_frame, wrap_label
+from desktop.checklist import ScrollPanel, TaskChecklist, checklist_icons, rounded_frame
 from desktop.task_dates import TASK_DATES_PATH, TaskDates
 
 BACKGROUND = "#faf3e9"
@@ -286,7 +286,7 @@ class TaskDetailsDialog(tk.Toplevel):
         def text(value: str, style: str, spacing=(0, 0)) -> None:
             label = ttk.Label(body, text=value, style=style, width=1, justify="left")
             label.pack(fill="x", pady=spacing)
-            wrap_label(label)
+            content.wrap_label(label)
 
         text(item["title"], "TaskDetailsTitle.TLabel")
         badges = ttk.Frame(body, style="Card.TFrame")
