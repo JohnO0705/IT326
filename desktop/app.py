@@ -177,16 +177,18 @@ class TaskDialog(tk.Toplevel):
         self.kind: str = "subtask" if parent_task is not None else "task"
         self.parentTaskId: int | None = parent_task["task_id"] if parent_task else None
         title = ("Edit " if item else "Add ") + self.kind
-        frame = dialog_body(self, app, title, 620, 560 if parent_task else 500)
-        self.title_entry = entry_field(frame, "Title", item["title"] if item else "")
+        frame = dialog_body(self, app, title, 620, 560)
+        self.title_entry, self.title_error = self.entry_with_feedback(frame, "Title", item["title"] if item else "")
         self.title_var = tk.StringVar(self, value=self.title_entry.get())
         self.title_entry.configure(textvariable=self.title_var)
         self.due_entry = None
         if self.kind == "task":
-            self.due_entry = entry_field(frame, "Due date (YYYY-MM-DD, optional)",
-                                         app.task_dates.get(item) if item else "")
-        ttk.Label(frame, text="Description").pack(anchor="w")
-        self.description = tk.Text(frame, wrap="word", font=(app.ui_font, 11), height=6,
+            self.due_entry, self.due_error = self.entry_with_feedback(
+                frame, "Due date (YYYY-MM-DD, optional)", app.task_dates.get(item) if item else "",
+                hint="Example: 2026-12-12",
+            )
+        ttk.Label(frame, text="Description (optional)").pack(anchor="w")
+        self.description = tk.Text(frame, wrap="word", font=(app.ui_font, 11), height=2,
                                    relief="flat", borderwidth=0, padx=10, pady=8, background=FIELD,
                                    foreground=INK, insertbackground=INK, selectbackground=LAVENDER,
                                    selectforeground=PLUM, highlightthickness=1,
@@ -203,7 +205,7 @@ class TaskDialog(tk.Toplevel):
             ttk.Spinbox(row, from_=1, to=10001, textvariable=self.order_var, width=7).pack(side="left", padx=10)
         ttk.Label(frame, textvariable=self.error_var, style="Error.TLabel", wraplength=565).pack(anchor="w", pady=(0, 8))
         buttons = ttk.Frame(frame)
-        buttons.pack(anchor="e")
+        buttons.pack(side="bottom", anchor="e", before=self.description)
         self.cancel_button = ttk.Button(buttons, text="Cancel", style="Soft.TButton", command=self.close)
         self.cancel_button.pack(side="left", padx=(0, 8))
         self.save_button = ttk.Button(buttons, text="Save", style="Primary.TButton", command=self.save)
@@ -211,6 +213,26 @@ class TaskDialog(tk.Toplevel):
         self.buttons = [self.cancel_button, self.save_button]
         self.bind("<Control-Return>", lambda event: self.save())
         self.title_entry.focus_set()
+
+    @staticmethod
+    def entry_with_feedback(parent: ttk.Frame, label: str, value: str, *,
+                            hint: str = "") -> tuple[ttk.Entry, ttk.Label]:
+        group = ttk.Frame(parent)
+        group.pack(fill="x", pady=(0, 9))
+        entry = entry_field(group, label, value)
+        entry.pack_configure(pady=(4, 0))
+        error = ttk.Label(group, style="Error.TLabel", wraplength=520)
+        if hint:
+            ttk.Label(group, text=hint, style="DialogHint.TLabel").pack(anchor="w", pady=(3, 0))
+        return entry, error
+
+    @staticmethod
+    def show_field_error(entry: ttk.Entry, label: ttk.Label, message: str) -> None:
+        label.configure(text=message)
+        if message:
+            label.pack(after=entry, anchor="w", pady=(3, 0))
+        else:
+            label.pack_forget()
 
     def close(self) -> None:
         if not self.app.busy:
@@ -220,21 +242,32 @@ class TaskDialog(tk.Toplevel):
     def save(self) -> None:
         if self.app.busy:
             return
+        self.error_var.set("")
         title = self.title_var.get().strip()
         description = self.description.get("1.0", "end-1c")
-        if not 1 <= len(title) <= 200 or len(description) > 10000:
-            self.error_var.set("Use a title of 1-200 characters and a description under 10,000 characters.")
+        title_error = ""
+        if not title:
+            title_error = "Enter a title."
+        elif len(title) > 200:
+            title_error = "Use 200 characters or fewer."
+        self.show_field_error(self.title_entry, self.title_error, title_error)
+        due = self.due_entry.get().strip() if self.due_entry else ""
+        due_error = ""
+        if self.due_entry is not None:
+            if due:
+                try:
+                    if date.fromisoformat(due).isoformat() != due:
+                        raise ValueError
+                except ValueError:
+                    due_error = "Enter a due date as YYYY-MM-DD, or leave it blank."
+            self.show_field_error(self.due_entry, self.due_error, due_error)
+        if title_error or due_error:
+            (self.title_entry if title_error else self.due_entry).focus_set()
+            return
+        if len(description) > 10000:
+            self.error_var.set("Use 10,000 characters or fewer for the description.")
             return
         details = {"title": title, "description": description}
-        due = self.due_entry.get().strip() if self.due_entry else ""
-        if due:
-            try:
-                if date.fromisoformat(due).isoformat() != due:
-                    raise ValueError
-            except ValueError:
-                self.error_var.set("Enter a due date as YYYY-MM-DD, or leave it blank.")
-                self.due_entry.focus_set()
-                return
         if self.kind == "subtask":
             try:
                 position = self.order_var.get()
