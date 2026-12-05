@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import queue
@@ -11,8 +11,8 @@ from tkinter import font as tkfont
 from urllib.parse import urlsplit
 
 from desktop.api_client import ApiClient, ApiError
-from desktop.checklist import ChecklistTheme, ScrollPanel, TaskChecklist, checklist_icons
-from desktop.task_dates import TASK_DATES_PATH, TaskDates
+from desktop.checklist import ChecklistTheme, ScrollPanel, TaskChecklist, checklist_icons, draw_path
+from desktop.task_dates import TASK_DATES_PATH, TaskDates, parse_due_date
 
 BACKGROUND = "#faf3e9"
 WHITE = "#ffffff"
@@ -169,6 +169,58 @@ def submit_dialog(dialog: tk.Toplevel, action: Callable[[], object],
             button.state(["!disabled"])
 
 
+class HiddenTasksDialog(tk.Toplevel):
+    def __init__(self, app: "TaskBuddyApp") -> None:
+        super().__init__(app)
+        frame = dialog_body(self, app, "Unlock Hidden Tasks", 470, 305)
+        self.minsize(420, 290)
+        ttk.Label(frame, text="Enter your TaskBuddy password to open Hidden Tasks.",
+                  style="DialogHint.TLabel", wraplength=372).pack(anchor="w", pady=(0, 12))
+        self.password_entry = entry_field(frame, "Password", password=True)
+        ttk.Label(frame, textvariable=self.error_var, style="Error.TLabel", wraplength=372).pack(anchor="w")
+        row = ttk.Frame(frame)
+        row.pack(side="bottom", anchor="e")
+        ttk.Button(row, text="Cancel", style="Soft.TButton", command=self.close).pack(side="left", padx=(0, 8))
+        self.unlock_button = ttk.Button(row, text="Unlock", style="Primary.TButton", command=self.unlock)
+        self.unlock_button.pack(side="left")
+        self.bind("<Return>", lambda event: self.unlock())
+        self.password_entry.focus_set()
+
+    def close(self) -> None:
+        self.app.dialog = None
+        self.destroy()
+
+    def unlock(self) -> None:
+        if self.app.busy:
+            return
+        password = self.password_entry.get()
+        if not password:
+            self.error_var.set("Enter your password.")
+            self.password_entry.focus_set()
+            return
+        self.password_entry.delete(0, "end")
+        self.error_var.set("")
+        self.unlock_button.state(["disabled"])
+        previous_status = self.app.status_var.get()
+
+        def unlocked(token):
+            self.app.status_var.set(previous_status)
+            if self.winfo_exists():
+                self.close()
+                self.app.api.hidden_tasks_token = token
+                self.app.switch_view("hidden")
+
+        def failed(error):
+            self.app.status_var.set(previous_status)
+            if self.winfo_exists():
+                self.unlock_button.state(["!disabled"])
+                self.error_var.set(str(error))
+                self.password_entry.focus_set()
+
+        if not self.app.submit(lambda: self.app.api.unlock_hidden_tasks(password), unlocked, "Checking password...", failed):
+            self.unlock_button.state(["!disabled"])
+
+
 class TaskDialog(tk.Toplevel):
     def __init__(self, app: "TaskBuddyApp", item: dict | None = None,
                  parent_task: dict | None = None) -> None:
@@ -184,8 +236,8 @@ class TaskDialog(tk.Toplevel):
         self.due_entry = None
         if self.kind == "task":
             self.due_entry, self.due_error = self.entry_with_feedback(
-                frame, "Due date (YYYY-MM-DD, optional)", app.task_dates.get(item) if item else "",
-                hint="Example: 2026-12-12",
+                frame, "Due date (MM/DD/YYYY, optional)", app.task_dates.display(item) if item else "",
+                hint="Example: 12/06/2026",
             )
         ttk.Label(frame, text="Description (optional)").pack(anchor="w")
         self.description = tk.Text(frame, wrap="word", font=(app.ui_font, 11), height=2,
@@ -251,15 +303,13 @@ class TaskDialog(tk.Toplevel):
         elif len(title) > 200:
             title_error = "Use 200 characters or fewer."
         self.show_field_error(self.title_entry, self.title_error, title_error)
-        due = self.due_entry.get().strip() if self.due_entry else ""
+        due = ""
         due_error = ""
         if self.due_entry is not None:
-            if due:
-                try:
-                    if date.fromisoformat(due).isoformat() != due:
-                        raise ValueError
-                except ValueError:
-                    due_error = "Enter a due date as YYYY-MM-DD, or leave it blank."
+            try:
+                due = parse_due_date(self.due_entry.get().strip())
+            except ValueError:
+                due_error = "Enter a due date as MM/DD/YYYY, or leave it blank."
             self.show_field_error(self.due_entry, self.due_error, due_error)
         if title_error or due_error:
             (self.title_entry if title_error else self.due_entry).focus_set()
@@ -437,7 +487,10 @@ class AccountDialog(tk.Toplevel):
             self.app.account_name_var.set("Signed in as\n" + user["username"])
             self.app.dialog = None
             self.destroy()
-            self.app.status_var.set("Account updated.")
+            if new and self.app.view == "hidden":
+                self.app.switch_view("active")
+            else:
+                self.app.status_var.set("Account updated.")
 
         submit_dialog(self, lambda: self.app.api.edit_account(details), saved, "Updating account...")
 
@@ -627,6 +680,13 @@ class TaskBuddyApp(tk.Tk):
     def configure_task_styles(self, style: ttk.Style) -> None:
         family = self.ui_font
         self.task_icons = checklist_icons(self, PLUM, WHITE, "#a488a3", LAVENDER)
+        self.hidden_icons = {name: tk.PhotoImage(master=self, width=19, height=17) for name in ("locked", "unlocked")}
+        for name, icon in self.hidden_icons.items():
+            draw_path(icon, PLUM, ((5, 8), (5, 4), (7, 2), (10, 2), (12, 4),
+                                   (12, 8 if name == "locked" else 5)))
+            icon.put(PLUM, to=(3, 8, 16, 16))
+            icon.transparency_set(9, 11, True)
+            icon.transparency_set(9, 12, True)
         for name, fill, color, font in (
             ("TaskKicker", WHITE, PLUM, (family, 9, "bold")),
             ("TaskDetailsTitle", WHITE, INK, (self.planner_title_font, 24, "bold")),
@@ -681,6 +741,8 @@ class TaskBuddyApp(tk.Tk):
     def reset_screen(self) -> None:
         self.generation += 1
         self.busy = False
+        self.api.hidden_tasks_token = None
+        self.view = "active"
         if self.search_timer:
             self.after_cancel(self.search_timer)
             self.search_timer = None
@@ -933,7 +995,6 @@ class TaskBuddyApp(tk.Tk):
 
     def show_tasks(self) -> None:
         self.reset_screen()
-        self.view = "active"
         self.tasks_by_id = {}
         self.shell.columnconfigure(1, weight=1)
         self.shell.rowconfigure(0, weight=1)
@@ -946,6 +1007,8 @@ class TaskBuddyApp(tk.Tk):
         self.nav_buttons = {}
         for row, (view, title) in enumerate(VIEW_TITLES.items(), 1):
             button = ttk.Button(sidebar, text=title, style="Nav.TButton", command=lambda value=view: self.switch_view(value))
+            if view == "hidden":
+                button.configure(image=self.hidden_icons["locked"], compound="right")
             button.grid(row=row, column=0, sticky="ew", pady=3)
             self.nav_buttons[view] = button
         self.account_name_var = tk.StringVar(value="Signed in as\n" + self.user["username"])
@@ -1037,19 +1100,29 @@ class TaskBuddyApp(tk.Tk):
             self.search_hint.place_forget()
 
     def switch_view(self, view: str) -> None:
-        if self.busy:
+        if self.busy or not self.user:
             return
+        if view == "hidden" and not self.api.hidden_tasks_token:
+            self.open_task_dialog(lambda: HiddenTasksDialog(self))
+            return
+        relock = self.view == "hidden" and view != "hidden"
+        if relock:
+            self.api.hidden_tasks_token = None
+        self.show_task_view(view)
+        self.load_tasks(relock=relock)
+
+    def show_task_view(self, view: str) -> None:
         if view != self.view:
             self.tasks_by_id = {}
             self.checklist.render([], view, "Loading tasks...")
         self.view = view
         self.update_view_controls()
-        self.load_tasks()
 
     def update_view_controls(self) -> None:
         self.view_title.set(VIEW_TITLES[self.view])
         for view, button in self.nav_buttons.items():
             button.configure(style="SelectedNav.TButton" if view == self.view else "Nav.TButton")
+        self.nav_buttons["hidden"].configure(image=self.hidden_icons["unlocked" if self.view == "hidden" else "locked"])
         if self.view == "deleted":
             self.empty_button.grid()
         else:
@@ -1081,7 +1154,7 @@ class TaskBuddyApp(tk.Tk):
         else:
             self.load_tasks()
 
-    def load_tasks(self, message: str = "") -> None:
+    def load_tasks(self, message: str = "", *, relock: bool = False) -> None:
         if not self.user or self.busy:
             return
         params = {"view": self.view, "search": self.search_var.get(),
@@ -1100,7 +1173,12 @@ class TaskBuddyApp(tk.Tk):
             self.status_var.set(f"{message}  {count}".strip())
             self.update_buttons()
 
-        self.submit(lambda: self.api.tasks(params), loaded, "Loading tasks...")
+        def fetch():
+            if relock:
+                self.api.lock_hidden_tasks()
+            return self.api.tasks(params)
+
+        self.submit(fetch, loaded, "Loading tasks...")
 
     def open_task_dialog(self, factory: Callable[[], tk.Toplevel]) -> None:
         if not self.user or self.busy:
@@ -1146,6 +1224,9 @@ class TaskBuddyApp(tk.Tk):
 
     def logout(self) -> None:
         if not self.busy:
+            if self.view == "hidden":
+                self.api.hidden_tasks_token = None
+                self.show_task_view("active")
             self.submit(
                 self.api.logout, lambda result: self.show_login(), "Logging out...",
                 lambda error: self.show_login(message="Signed out on this computer. The server could not be reached."),
@@ -1184,6 +1265,11 @@ class TaskBuddyApp(tk.Tk):
                 self.status_var.set("The request could not finish.")
                 if isinstance(error, ApiError) and error.status_code == 401 and self.user:
                     self.show_login(message="Your session has ended. Please log in again.")
+                elif isinstance(error, ApiError) and error.status_code == 403 and self.view == "hidden":
+                    if self.dialog and self.dialog.winfo_exists():
+                        self.dialog.destroy()
+                        self.dialog = None
+                    self.switch_view("active")
                 elif on_error:
                     on_error(error)
                 elif not self.user:
@@ -1198,6 +1284,7 @@ class TaskBuddyApp(tk.Tk):
     def close(self) -> None:
         self.closing = True
         self.api.token = None
+        self.api.hidden_tasks_token = None
         self.after_cancel(self.poll_timer)
         if self.search_timer:
             self.after_cancel(self.search_timer)
@@ -1243,6 +1330,8 @@ class TaskBuddyApp(tk.Tk):
         if not path:
             return
 
+        includes_hidden = bool(self.api.hidden_tasks_token)
+
         def saved(data):
             for task in data["tasks"]:
                 if due := self.task_dates.get(task):
@@ -1253,7 +1342,7 @@ class TaskBuddyApp(tk.Tk):
             except OSError as error:
                 messagebox.showerror("Export tasks",f"The file could not be saved: {error}",parent=self)
                 return
-            self.status_var.set("Tasks exported to "+path)
+            self.status_var.set(("Tasks exported to " if includes_hidden else "Visible tasks exported to ") + path)
 
         self.submit(self.api.export_tasks,saved,"Exporting tasks...")
 

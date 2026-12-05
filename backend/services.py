@@ -32,6 +32,11 @@ def normalize_answer(answer: str) -> str:
     return " ".join(answer.split()).casefold()
 
 
+def require_hidden_access(unlocked: bool) -> None:
+    if not unlocked:
+        raise ServiceError("forbidden", "Unlock Hidden Tasks first.")
+
+
 class AccountService:
     def __init__(self, repository: TaskBuddyRepository, settings: Settings) -> None:
         self.repository = repository
@@ -87,6 +92,10 @@ class AccountService:
     def logout(self, token: str) -> None:
         self.repository.delete_session(self._token_hash(token))
 
+    def verify_current_password(self, user: User, password: str) -> None:
+        if not self._verify_password(password, user.passwordHash):
+            raise ServiceError("forbidden", "The current password is incorrect.")
+
     def edit_account(self, user: User, changes: dict, token: str) -> User:
         if not self._verify_password(changes["current_password"], user.passwordHash):
             raise ServiceError("invalid", "The current password is incorrect.")
@@ -127,11 +136,14 @@ class AccountService:
 
 
 class TaskService:
-    def __init__(self, repository: TaskBuddyRepository) -> None:
+    def __init__(self, repository: TaskBuddyRepository, *, hidden_unlocked: bool = False) -> None:
         self.repository = repository
+        self.hidden_unlocked = hidden_unlocked
 
     def list_tasks(self, user: User, view: str = "active", query: str = "",
                    completion: str = "all", sort: str = "newest") -> list[Task]:
+        if view == "hidden":
+            require_hidden_access(self.hidden_unlocked)
         self.repository.purge_expired_tasks(user.id, utc_now())
         tasks = self.repository.tasks_for_user(user.id, view)
         tasks = self.search_tasks(tasks, query)
@@ -173,6 +185,8 @@ class TaskService:
         if item is None:
             raise ServiceError("not_found", "That task could not be found.")
         self._ensure_owner(user, item)
+        if item.isHidden and not item.isDeleted:
+            require_hidden_access(self.hidden_unlocked)
         return item
 
     def _active_task(self, user: User, item_id: int) -> Task:
@@ -271,9 +285,9 @@ class TaskService:
         self.repository.save(parent)
 
     def export_tasks(self, user: User) -> str:
-        tasks = self.repository.tasks_for_user(user.id, "all")
+        tasks = self.repository.tasks_for_user(user.id, "all" if self.hidden_unlocked else "active")
         if not tasks:
-            raise ServiceError("conflict", "Add a task before exporting your list.")
+            raise ServiceError("conflict", "There are no tasks to export.")
         return json.dumps(
             {"exported_at": utc_now(), "tasks": [task_data(t) for t in sorted(tasks, key=lambda t: t.id)]},
             default=lambda value: value.isoformat(), ensure_ascii=False, indent=2,
@@ -281,9 +295,11 @@ class TaskService:
 
 
 class ReminderService:
-    def __init__(self, repository: TaskBuddyRepository, sender: EmailSender) -> None:
+    def __init__(self, repository: TaskBuddyRepository, sender: EmailSender, *,
+                 hidden_unlocked: bool = False) -> None:
         self.repository = repository
         self.sender = sender
+        self.hidden_unlocked = hidden_unlocked
         self.poll_seconds: int = 0
         self.running: bool = False
         self._stop = Event()
@@ -295,6 +311,8 @@ class ReminderService:
         parent = item.parentTask if isinstance(item, Subtask) else item
         if parent.isDeleted:
             raise ServiceError("conflict", "Restore the task before changing its reminder.")
+        if parent.isHidden:
+            require_hidden_access(self.hidden_unlocked)
 
     def set_reminder(self, user: User, item: ITask, data: dict) -> bool:
         self._ensure_owner(user, item)

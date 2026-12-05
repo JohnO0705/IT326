@@ -22,6 +22,7 @@ class ApiClient:
         local = address.hostname in {"127.0.0.1", "localhost", "::1"}
         self.opener = build_opener(ProxyHandler({})) if local else build_opener()
         self.token: str | None = None
+        self.hidden_tasks_token: str | None = None
 
     def request(self, method: str, path: str, data: dict | None = None,
                 params: dict | None = None) -> object:
@@ -36,6 +37,8 @@ class ApiClient:
         request = Request(url, data=payload, headers=headers, method=method)
         if self.token:
             request.add_unredirected_header("Authorization", "Bearer " + self.token)
+            if self.hidden_tasks_token:
+                request.add_unredirected_header("X-TaskBuddy-Hidden-Token", self.hidden_tasks_token)
         try:
             with self.opener.open(request, timeout=12) as response:
                 body = response.read()
@@ -72,11 +75,13 @@ class ApiClient:
     def login(self, username: str, password: str) -> dict:
         result = cast(dict, self.request("POST", "/auth/login", {"username": username, "password": password}))
         self.token = result["access_token"]
+        self.hidden_tasks_token = None
         return result
 
     def register(self, details: dict) -> dict:
         result = cast(dict, self.request("POST", "/auth/register", details))
         self.token = result["access_token"]
+        self.hidden_tasks_token = None
         return result
 
     def logout(self) -> None:
@@ -84,6 +89,15 @@ class ApiClient:
             self.request("POST", "/auth/logout")
         finally:
             self.token = None
+            self.hidden_tasks_token = None
+
+    def unlock_hidden_tasks(self, password: str) -> str:
+        result = cast(dict, self.request("POST", "/auth/hidden-tasks", {"password": password}))
+        return result["unlock_token"]
+
+    def lock_hidden_tasks(self) -> None:
+        self.hidden_tasks_token = None
+        self.request("DELETE", "/auth/hidden-tasks")
 
     def tasks(self, params: dict) -> list[dict]:
         return cast(list[dict], self.request("GET", "/tasks", params=params))
@@ -112,6 +126,7 @@ class ApiClient:
     def delete_account(self, password: str) -> None:
         self.request("DELETE", "/users/me", {"password": password})
         self.token = None
+        self.hidden_tasks_token = None
 
     def recovery_question(self, username: str) -> dict:
         return cast(dict, self.request("GET", "/auth/recovery-question", params={"username": username}))

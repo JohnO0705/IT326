@@ -41,6 +41,12 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class PasswordConfirmationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(min_length=1, max_length=128)
+
+
 class EditAccountRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

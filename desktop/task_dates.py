@@ -1,10 +1,23 @@
-from datetime import date
+from datetime import date, datetime
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 
 TASK_DATES_PATH = Path(__file__).resolve().parents[1] / "data" / "desktop-due-dates.json"
+
+
+def format_due_date(value: date) -> str:
+    return f"{value.month:02d}/{value.day:02d}/{value.year:04d}"
+
+
+def parse_due_date(value: str) -> str:
+    if not value:
+        return ""
+    parsed = datetime.strptime(value, "%m/%d/%Y").date()
+    if format_due_date(parsed) != value:
+        raise ValueError("Use MM/DD/YYYY.")
+    return parsed.isoformat()
 
 
 class TaskDates:
@@ -34,14 +47,18 @@ class TaskDates:
     def get(self, task: dict) -> str:
         return self.dates.get(self._key(task), "")
 
-    def label(self, task: dict) -> str:
+    def display(self, task: dict) -> str:
         value = self.get(task)
         if value:
             try:
-                return "Due " + date.fromisoformat(value).strftime("%b %d, %Y")
+                return format_due_date(date.fromisoformat(value))
             except ValueError:
                 pass
-        return "No due date"
+        return ""
+
+    def label(self, task: dict) -> str:
+        value = self.display(task)
+        return "Due " + value if value else "No due date"
 
     def save(self, task: dict, value: str) -> None:
         key = self._key(task)

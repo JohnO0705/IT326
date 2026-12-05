@@ -25,6 +25,9 @@ class AccountController:
     def logout(self, token: str) -> None:
         self.service.logout(token)
 
+    def verify_current_password(self, user: User, password: str) -> None:
+        self.service.verify_current_password(user, password)
+
     def me(self, token: str) -> UserResponse:
         return UserResponse(**user_data(self.service.current_user(token)))
 
